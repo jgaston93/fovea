@@ -32,8 +32,12 @@ struct AtmosphereGpu {
     float ozone_half_width = 0.0F;
     float sun_angular_radius = 0.0F;
     std::array<float, 2> unused{};
+    std::array<float, 3> haze_scattering{};
+    float haze_scale_height = 0.0F;
+    std::array<float, 3> haze_extinction{};
+    float haze_g = 0.0F;
 };
-static_assert(sizeof(AtmosphereGpu) == 96, "must match Atmosphere in atmosphere.slang");
+static_assert(sizeof(AtmosphereGpu) == 128, "must match Atmosphere in atmosphere.slang");
 
 // Mirrors SkyPush in shaders/sky.slang.
 struct SkyPush {
@@ -90,6 +94,10 @@ AtmosphereGpu to_gpu(const Atmosphere& a) {
     g.ozone_centre = static_cast<float>(a.ozone_centre_km);
     g.ozone_half_width = static_cast<float>(a.ozone_half_width_km);
     g.sun_angular_radius = static_cast<float>(a.sun_angular_radius_deg * std::numbers::pi / 180.0);
+    g.haze_scattering = to_float(a.haze_scattering);
+    g.haze_scale_height = static_cast<float>(a.haze_scale_height_km);
+    g.haze_extinction = to_float(a.haze_extinction);
+    g.haze_g = static_cast<float>(a.haze_g);
     return g;
 }
 

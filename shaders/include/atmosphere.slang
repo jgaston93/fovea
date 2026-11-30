@@ -25,25 +25,32 @@ struct Atmosphere {
     float ozone_half_width;
     float sun_angular_radius;  // radians
     float2 unused;
+    float3 haze_scattering;  // per km, at the ground (D-060)
+    float haze_scale_height;
+    float3 haze_extinction;
+    float haze_g;
 };
 
 struct Medium {
     float3 scattering;  // Rayleigh and Mie
     float3 extinction;
     float3 rayleigh;    // Rayleigh's scattering alone
-    float mie;          // Mie's
+    float mie;          // Mie's: the clear day's aerosols
+    float3 haze;        // the haze's (D-060)
 };
 
 Medium medium_at(Atmosphere a, float height) {
     const float h = max(height, 0.0);
     const float rd = exp(-h / a.rayleigh_scale_height);
     const float md = exp(-h / a.mie_scale_height);
+    const float hd = exp(-h / a.haze_scale_height);
     const float od = max(0.0, 1.0 - abs(h - a.ozone_centre) / a.ozone_half_width);
     Medium m;
     m.rayleigh = a.rayleigh_scattering * rd;
     m.mie = a.mie_scattering * md;
-    m.scattering = m.rayleigh + m.mie;
-    m.extinction = m.rayleigh + a.mie_extinction * md + a.ozone_absorption * od;
+    m.haze = a.haze_scattering * hd;
+    m.scattering = m.rayleigh + m.mie + m.haze;
+    m.extinction = m.rayleigh + a.mie_extinction * md + a.haze_extinction * hd + a.ozone_absorption * od;
     return m;
 }
 
@@ -197,4 +204,18 @@ float2 sky_view_angles(Atmosphere a, float r, float2 uv) {
 
 float luminance(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+// The sky far above the tone map's shoulder goes toward white (D-046), as
+// film and the eye take it: from four times the shoulder's input (the
+// brightest channel, exposed, at 4: the curve at 0.96) to all of it at 32,
+// its colour moves toward the grey of its own luminance, so the tone map
+// (on the brightest channel, keeping hue: D-031) takes it toward white.
+// Before, a deep orange sun at dusk, its brightest channel pinned at 1,
+// showed darker than the sky around it. The sky alone: the airport's lights
+// keep their colour however bright (a PAPI's red is a pilot's cue), and so
+// does everything lit.
+float3 sky_toward_white(float3 c) {
+    const float m = max(c.r, max(c.g, c.b));
+    return lerp(c, float3(luminance(c)), smoothstep(4.0, 32.0, m));
 }

@@ -174,6 +174,7 @@ void cs_sky_view(uint3 id: SV_DispatchThreadID) {
     const float c = dot(dir, sun);
     const float pr = rayleigh_phase(c);
     const float pm = mie_phase(atmosphere.mie_g, c);
+    const float ph = mie_phase(atmosphere.haze_g, c);
     const int steps = 32;
     float3 through = float3(1.0);
     float3 light = float3(0.0);
@@ -192,7 +193,7 @@ void cs_sky_view(uint3 id: SV_DispatchThreadID) {
         const float3 step_t = exp(-m.extinction * dt);
         const float3 sun_t = sun_transmittance(ri, mu_s);
         const float3 ms = multi_scattering.SampleLevel(multi_scattering_uv(atmosphere, ri, mu_s), 0.0).rgb;
-        const float3 s = (m.rayleigh * pr + m.mie * pm) * sun_t + m.scattering * ms;
+        const float3 s = (m.rayleigh * pr + m.mie * pm + m.haze * ph) * sun_t + m.scattering * ms;
         const float3 safe = max(m.extinction, 1e-9);
         light += through * (s - s * step_t) / safe;
         through *= step_t;
@@ -325,11 +326,13 @@ void cs_aerial(uint3 id: SV_DispatchThreadID) {
     const float c = dot(dir, sun);
     const float pr = rayleigh_phase(c);
     const float pm = mie_phase(atmosphere.mie_g, c);
+    const float ph = mie_phase(atmosphere.haze_g, c);
     // And the moon's (step 4), scaled by its illuminance.
     const float3 moon = float3(push.moon_local.x, -push.moon_local.z, push.moon_local.y);
     const float cm = dot(dir, moon);
     const float pr_m = rayleigh_phase(cm);
     const float pm_m = mie_phase(atmosphere.mie_g, cm);
+    const float ph_m = mie_phase(atmosphere.haze_g, cm);
     float3 through = float3(1.0);
     float3 light = float3(0.0);
     float t_prev = 0.0;
@@ -350,14 +353,15 @@ void cs_aerial(uint3 id: SV_DispatchThreadID) {
                 const float3 sun_t = sun_transmittance(ri, mu_s);
                 const float3 ms =
                     multi_scattering.SampleLevel(multi_scattering_uv(atmosphere, ri, mu_s), 0.0).rgb;
-                float3 s = (m.rayleigh * pr + m.mie * pm) * sun_t + m.scattering * ms;
+                float3 s = (m.rayleigh * pr + m.mie * pm + m.haze * ph) * sun_t + m.scattering * ms;
                 if (push.moon_scale > 0.0) {
                     const float mu_m = dot(q, moon) / ri;
                     const float3 moon_t = sun_transmittance(ri, mu_m);
                     const float3 ms_m = multi_scattering
                                             .SampleLevel(multi_scattering_uv(atmosphere, ri, mu_m), 0.0)
                                             .rgb;
-                    s += ((m.rayleigh * pr_m + m.mie * pm_m) * moon_t + m.scattering * ms_m) *
+                    s += ((m.rayleigh * pr_m + m.mie * pm_m + m.haze * ph_m) * moon_t +
+                          m.scattering * ms_m) *
                          push.moon_scale;
                 }
                 const float3 safe = max(m.extinction, 1e-9);
@@ -366,7 +370,11 @@ void cs_aerial(uint3 id: SV_DispatchThreadID) {
             }
             t_prev = t_next;
         }
+        // One transmittance for all three channels: green's (D-060), the
+        // light a visibility is set in (D-048). The haze's reds pass more
+        // than its blues, and a mean of the three would move the 5%
+        // contrast a visibility names farther out.
         aerial_out[uint3(id.xy, push.view * depth + k)] =
-            float4(light * atmosphere.sun_illuminance, dot(through, float3(1.0 / 3.0)));
+            float4(light * atmosphere.sun_illuminance, through.g);
     }
 }

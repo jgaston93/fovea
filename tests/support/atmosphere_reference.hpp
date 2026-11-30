@@ -39,6 +39,7 @@ private:
     struct Medium {
         Rgb scattering, extinction, rayleigh;
         double mie = 0.0;
+        Rgb haze{};  // its scattering (D-060)
     };
     Medium medium_at(double height_km) const;
     Rgb sun_transmittance(double r, double mu_s) const;  // from its table

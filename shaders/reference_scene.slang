@@ -164,7 +164,7 @@ ScenePixel fs_scene(Fullscreen i) {
     const float ground_kind = precipitation_above(lighting.eye_height_m - scene.eye_height_m);
     float3 colour;
     if (ray.z > 0.0 && scene.grid == 0) {
-        colour = sky_radiance(ray) * s.exposure;
+        colour = sky_toward_white(sky_radiance(ray) * s.exposure);
     } else if (ray.z > 0.0) {
         // Below the horizon: the ground plane, eye_height_m below the eye,
         // lit as level ground.
@@ -185,6 +185,7 @@ ScenePixel fs_scene(Fullscreen i) {
         // dim sky, would pass their largest).
         colour += disc * min(s.sun_irradiance * s.exposure / (kPi * r * r), float3(60000.0));
         colour += min(moon_disc(ray, sun_width) * s.exposure, float3(60000.0));
+        colour = sky_toward_white(colour);
     }
     // Through the fog, rain and snow (step 6): to the ground plane, or out
     // of them.
