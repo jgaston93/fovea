@@ -272,6 +272,40 @@ TEST(Sky, EveryViewTakesTheSameExposure) {
     EXPECT_EQ(r->validation_messages(), 0U);
 }
 
+// The sun at dusk, a few degrees up (D-046): its disc the brightest thing
+// in the sky and near white, the sky beside it still coloured. Before, a
+// deep orange disc, its brightest channel pinned at 1 by the tone map,
+// showed darker than the glow around it.
+TEST(Sky, TheSunAtDuskIsWhiteAndBrighterThanTheSkyBesideIt) {
+    auto r = make_offscreen({{96, 96}});
+    FOVEA_NEED_VULKAN(r);
+    const SkyBodies sky = at_utc(3, 20, 23.0 + 40.0 / 60.0);
+    const SunAt sun = sun_at(view_towards(0.0, 0.0, 96, 96), sky);
+    ASSERT_GT(sun.elevation_deg, 1.0);
+    ASSERT_LT(sun.elevation_deg, 6.0);
+    // Two degrees across, centred on the sun, 48 pixels a degree: its disc
+    // (0.27 degrees in radius) about 26 pixels across; the sky 0.75 degrees
+    // above its centre (about half a degree above its edge), 36 away.
+    const SceneView v = view_towards(sun.azimuth_deg, sun.elevation_deg, 96, 96, 1.0, 20.0);
+    r->set_sky(sky);
+    for (int f = 0; f < 2; ++f) {
+        r->draw_scene_frame(std::vector<SceneView>{v});
+    }
+    const auto px = r->read_back_rgba(0);
+    EXPECT_EQ(r->validation_messages(), 0U);
+    const auto at = [&](int x, int y) {
+        const std::size_t i = (static_cast<std::size_t>(y) * 96 + static_cast<std::size_t>(x)) * 4;
+        return std::array<int, 3>{px[i], px[i + 1], px[i + 2]};
+    };
+    const std::array<int, 3> disc = at(48, 48);
+    const std::array<int, 3> beside = at(48, 12);  // 0.75 degrees above its centre
+    std::printf("the sun at dusk (%.1f deg up): disc (%d %d %d), the sky beside it (%d %d %d)\n",
+                sun.elevation_deg, disc[0], disc[1], disc[2], beside[0], beside[1], beside[2]);
+    EXPECT_GT(disc[0] + disc[1] + disc[2], beside[0] + beside[1] + beside[2]);
+    EXPECT_GE(std::min({disc[0], disc[1], disc[2]}), 230) << "near white";
+    EXPECT_GT(beside[0] - beside[2], 30) << "the sky beside it still coloured";
+}
+
 // A jump takes its exposure at once (D-045): after day frames, the clock set
 // to night, or the eye moved 10 km up, gives the exposure a renderer drawing
 // only that from the start has; the eye moved 900 m (no jump) eases toward
@@ -435,9 +469,9 @@ TEST(Sky, TheLightFollowsTheDateAndTime) {
 // visibility (the WMO's meteorological optical range: a black object's
 // contrast against the horizon sky is the air's transmittance), and doubling
 // the visibility moves that distance with it. Read from the aerial-
-// perspective volume (8-bit images can't show a 5% contrast); within 10%,
-// the volume holding the mean of red, green and blue where the visibility
-// is green's. Koschmieder's 0.02 (3.912) would put it at 77%.
+// perspective volume (8-bit images can't show a 5% contrast), which holds
+// green's transmittance (D-060); within 10%, for the volume's slices and
+// texels. Koschmieder's 0.02 (3.912) would put it at 77%.
 TEST(Sky, VisibilityIsWhereTheHazeLeavesFivePercent) {
     auto r = make_offscreen({{64, 64}});
     FOVEA_NEED_VULKAN(r);
@@ -486,6 +520,76 @@ TEST(Sky, VisibilityIsWhereTheHazeLeavesFivePercent) {
         EXPECT_LT(at, visibility_km * 1.1);
     }
     EXPECT_EQ(r->validation_messages(), 0U);
+}
+
+// The haze at dusk against an independent model (D-060): the sun 4.1
+// degrees up, seen from 195 m, at 20 and 50 km visibility, the model's
+// (the CPU reference's, which the GPU's tables are held to above) against
+// libRadtran 2.0.6's: uvspec, DISORT pseudo-spherical with 64 streams, the
+// US standard atmosphere, Kurucz's sun, albedo 0.3, its default aerosol
+// (Shettle's rural haze below 2 km, fall-winter) at a Koschmieder
+// visibility of 26.12 and 65.29 km (the same air as the WMO's 20 and 50),
+// at 550 nm, per unit of the sun's irradiance. Before D-060 Fovea's glow
+// beside the sun was 31 times the sky's at 90 degrees from it at 20 km
+// (libRadtran's 5.6) and its sun 3.4 times as bright.
+TEST(Sky, TheHazeAtDuskMatchesAnIndependentModel) {
+    struct Case {
+        double visibility_km;
+        double sun_transmittance;          // green
+        std::array<double, 4> radiance;    // green, 1/sr: 0.5, 10, 30, 90 degrees from the sun
+        double red_over_green;             // 0.5 degrees from the sun
+        std::array<double, 2> sun_colour;  // its transmittance, red and blue over green
+    };
+    const std::array<Case, 2> cases{{
+        {20.0, 0.0101, {0.0521, 0.0450, 0.0243, 0.0093}, 2.77, {4.734, 0.0847}},
+        {50.0, 0.0670, {0.1166, 0.0977, 0.0459, 0.0156}, 2.01, {3.062, 0.1552}},
+    }};
+    const std::array<double, 4> azimuths{0.5, 10.0, 30.0, 90.0};
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    const double sun_up = 4.1 * kDeg;
+    for (const Case& c : cases) {
+        const Atmosphere a = with_visibility(Atmosphere{}, c.visibility_km * 1000.0);
+        const test::AtmosphereReference ref{a};
+        const double r = a.bottom_radius_km + 0.195;
+        const double mu_s = std::sin(sun_up);
+        const auto sun = ref.transmittance(r, mu_s);
+        const double t = sun[1];
+        std::array<double, 4> green{};
+        double red_over_green = 0.0;
+        for (std::size_t i = 0; i < azimuths.size(); ++i) {
+            const auto l = ref.sky_radiance(r, mu_s, 90.0 * kDeg - sun_up, azimuths[i] * kDeg);
+            green[i] = l[1] / a.sun_illuminance[1];
+            if (i == 0) {
+                red_over_green = l[0] / l[1];
+            }
+        }
+        std::printf(
+            "%.0f km: sun %.4f (%.4f); %.4f %.4f %.4f %.4f (%.4f %.4f %.4f %.4f); R/G %.2f "
+            "(%.2f)\n",
+            c.visibility_km, t, c.sun_transmittance, green[0], green[1], green[2], green[3],
+            c.radiance[0], c.radiance[1], c.radiance[2], c.radiance[3], red_over_green,
+            c.red_over_green);
+        SCOPED_TRACE(c.visibility_km);
+        // The sun's light through the haze: within a quarter.
+        EXPECT_NEAR(t / c.sun_transmittance, 1.0, 0.25);
+        // The sky: within half and half again. The model's multiple
+        // scattering is an approximation, dimmer than libRadtran's in thick
+        // haze (about 0.6 of it at 20 km, 0.8 to 0.9 at 50).
+        for (std::size_t i = 0; i < azimuths.size(); ++i) {
+            EXPECT_GT(green[i] / c.radiance[i], 0.5) << azimuths[i] << " degrees";
+            EXPECT_LT(green[i] / c.radiance[i], 1.5) << azimuths[i] << " degrees";
+        }
+        // The glow's shape, what made it look like a fireball: beside the
+        // sun against the sky across from it, within 30%.
+        EXPECT_NEAR((green[0] / green[3]) / (c.radiance[0] / c.radiance[3]), 1.0, 0.3);
+        // Its colour: within 30%.
+        EXPECT_NEAR(red_over_green / c.red_over_green, 1.0, 0.3);
+        // The sun's colour, the haze's extinction by wavelength (Shettle
+        // and Fenn's, redder than grey): red over green within 15%, blue
+        // over green within a quarter.
+        EXPECT_NEAR((sun[0] / sun[1]) / c.sun_colour[0], 1.0, 0.15);
+        EXPECT_NEAR((sun[2] / sun[1]) / c.sun_colour[1], 1.0, 0.25);
+    }
 }
 
 // The haze reaches what is drawn: seen from 300 m up, the reference scene's

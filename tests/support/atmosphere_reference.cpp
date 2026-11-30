@@ -102,13 +102,15 @@ AtmosphereReference::Medium AtmosphereReference::medium_at(double height_km) con
     const double md = std::exp(-h / a_.mie_scale_height_km);
     const double od =
         std::max(0.0, 1.0 - std::abs(h - a_.ozone_centre_km) / a_.ozone_half_width_km);
+    const double hd = std::exp(-h / a_.haze_scale_height_km);
     Medium m;
     m.rayleigh = Rgb{a_.rayleigh_scattering} * rd;
     m.mie = a_.mie_scattering * md;
-    m.scattering = m.rayleigh + Rgb{m.mie, m.mie, m.mie};
+    m.haze = Rgb{a_.haze_scattering} * hd;
+    m.scattering = m.rayleigh + Rgb{m.mie, m.mie, m.mie} + m.haze;
     m.extinction = m.rayleigh +
                    Rgb{a_.mie_extinction * md, a_.mie_extinction * md, a_.mie_extinction * md} +
-                   Rgb{a_.ozone_absorption} * od;
+                   Rgb{a_.haze_extinction} * hd + Rgb{a_.ozone_absorption} * od;
     return m;
 }
 
@@ -232,6 +234,7 @@ Rgb AtmosphereReference::sky_radiance(double r, double mu_s, double zenith, doub
     const double c = dir[0] * sun[0] + dir[1] * sun[1];
     const double pr = rayleigh_phase(c);
     const double pm = mie_phase(a_.mie_g, c);
+    const double ph = mie_phase(a_.haze_g, c);
     const int steps = 1000;
     Rgb through{1.0, 1.0, 1.0};
     Rgb light{};
@@ -247,7 +250,7 @@ Rgb AtmosphereReference::sky_radiance(double r, double mu_s, double zenith, doub
         const double mu_si = (p[0] * sun[0] + p[1] * sun[1]) / ri;
         const Medium m = medium_at(ri - a_.bottom_radius_km);
         const Rgb step_t = exp_neg(m.extinction * dt);
-        const Rgb src = (m.rayleigh * pr + Rgb{m.mie * pm, m.mie * pm, m.mie * pm}) *
+        const Rgb src = (m.rayleigh * pr + Rgb{m.mie * pm, m.mie * pm, m.mie * pm} + m.haze * ph) *
                             sun_transmittance(ri, mu_si) +
                         m.scattering * multi_scattering(ri, mu_si);
         for (std::size_t k = 0; k < 3; ++k) {
