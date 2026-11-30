@@ -32,7 +32,7 @@ struct Atmosphere {
 };
 
 struct Medium {
-    float3 scattering;  // Rayleigh and Mie
+    float3 scattering;  // Rayleigh, Mie and the haze
     float3 extinction;
     float3 rayleigh;    // Rayleigh's scattering alone
     float mie;          // Mie's: the clear day's aerosols
@@ -208,7 +208,7 @@ float luminance(float3 c) {
 
 // The sky far above the tone map's shoulder goes toward white (D-046), as
 // film and the eye take it: from four times the shoulder's input (the
-// brightest channel, exposed, at 4: the curve at 0.96) to all of it at 32,
+// brightest channel, exposed, at 4: the curve at 0.97) to all of it at 32,
 // its colour moves toward the grey of its own luminance, so the tone map
 // (on the brightest channel, keeping hue: D-031) takes it toward white.
 // Before, a deep orange sun at dusk, its brightest channel pinned at 1,

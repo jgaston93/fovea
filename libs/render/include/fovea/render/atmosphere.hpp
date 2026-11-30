@@ -69,12 +69,13 @@ inline constexpr double kHazeScaleHeightKm = 2.0;
 // grey, albedo 0.9, scale height 1.2 km, g 0.8. Beyond them, the rest is
 // haze: Shettle and Fenn's rural aerosol, deeper, less forward-scattering
 // and redder in its light. Clearer air than Rayleigh alone allows (about
-// 220 km) leaves no aerosols.
+// 220 km) leaves no aerosols. `a` is the base atmosphere (its aerosols the
+// clear day's), not one already set for a visibility.
 inline Atmosphere with_visibility(Atmosphere a, double visibility_m) {
     const double extinction =
         kExtinctionTimesVisibility / (std::max(visibility_m, 1.0) / 1000.0);  // per km
     const double aerosol = std::max(extinction - a.rayleigh_scattering[1], 0.0);
-    const double clear = Atmosphere{}.mie_extinction;
+    const double clear = a.mie_extinction;
     const double mie = std::min(aerosol, clear);
     a.mie_extinction = mie;
     a.mie_scattering = mie * (3.996 / 4.440);

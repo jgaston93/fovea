@@ -283,8 +283,9 @@ TEST(Sky, TheSunAtDuskIsWhiteAndBrighterThanTheSkyBesideIt) {
     const SunAt sun = sun_at(view_towards(0.0, 0.0, 96, 96), sky);
     ASSERT_GT(sun.elevation_deg, 1.0);
     ASSERT_LT(sun.elevation_deg, 6.0);
-    // Two degrees across, centred on the sun: its disc (0.27 degrees in
-    // radius) about 13 pixels across; the sky 1.5 degrees off it, 36 away.
+    // Two degrees across, centred on the sun, 48 pixels a degree: its disc
+    // (0.27 degrees in radius) about 26 pixels across; the sky 0.75 degrees
+    // above its centre (about half a degree above its edge), 36 away.
     const SceneView v = view_towards(sun.azimuth_deg, sun.elevation_deg, 96, 96, 1.0, 20.0);
     r->set_sky(sky);
     for (int f = 0; f < 2; ++f) {
@@ -297,7 +298,7 @@ TEST(Sky, TheSunAtDuskIsWhiteAndBrighterThanTheSkyBesideIt) {
         return std::array<int, 3>{px[i], px[i + 1], px[i + 2]};
     };
     const std::array<int, 3> disc = at(48, 48);
-    const std::array<int, 3> beside = at(48, 12);  // 1.5 degrees above it
+    const std::array<int, 3> beside = at(48, 12);  // 0.75 degrees above its centre
     std::printf("the sun at dusk (%.1f deg up): disc (%d %d %d), the sky beside it (%d %d %d)\n",
                 sun.elevation_deg, disc[0], disc[1], disc[2], beside[0], beside[1], beside[2]);
     EXPECT_GT(disc[0] + disc[1] + disc[2], beside[0] + beside[1] + beside[2]);
@@ -468,9 +469,9 @@ TEST(Sky, TheLightFollowsTheDateAndTime) {
 // visibility (the WMO's meteorological optical range: a black object's
 // contrast against the horizon sky is the air's transmittance), and doubling
 // the visibility moves that distance with it. Read from the aerial-
-// perspective volume (8-bit images can't show a 5% contrast); within 10%,
-// the volume holding the mean of red, green and blue where the visibility
-// is green's. Koschmieder's 0.02 (3.912) would put it at 77%.
+// perspective volume (8-bit images can't show a 5% contrast), which holds
+// green's transmittance (D-060); within 10%, for the volume's slices and
+// texels. Koschmieder's 0.02 (3.912) would put it at 77%.
 TEST(Sky, VisibilityIsWhereTheHazeLeavesFivePercent) {
     auto r = make_offscreen({{64, 64}});
     FOVEA_NEED_VULKAN(r);
