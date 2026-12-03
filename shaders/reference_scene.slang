@@ -163,7 +163,7 @@ ScenePixel fs_scene(Fullscreen i) {
         // Infrared (D-061): the grid's ground as bare soil, else the sky.
         ScenePixel ir;
         if (ray.z > 0.0 && scene.grid != 0) {
-            const float sunlit = saturate(-lighting.sun_local.z) * lighting.sun_up;
+            const float sunlit = ir_sunlit(lighting.up, 1.0);
             ir.colour = ir_pixel(ir_through(ir_ground(kIrBareSoil, sunlit), t), 1.0);
             ir.depth = saturate(length(p.xyz / p.w) / t);
         } else {

@@ -554,7 +554,9 @@ void parse_weather_layer(Parser& p, const toml::table& t, const std::string& pat
 }
 
 void parse_environment(Parser& p, const toml::table& t, EnvironmentConfig& out) {
-    p.check_keys(t, {"date", "time", "time_runs", "visibility_m", "air_temperature_c", "layer"},
+    p.check_keys(t,
+                 {"date", "time", "time_runs", "visibility_m", "air_temperature_c",
+                  "air_temperature_range_k", "relative_humidity_pct", "surface_wind_mps", "layer"},
                  "environment");
     if (const auto* n = t.get("layer")) {
         const toml::array* list = n->as_array();
@@ -637,6 +639,18 @@ void parse_environment(Parser& p, const toml::table& t, EnvironmentConfig& out) 
             out.air_temperature_c = *v;
         }
     }
+    const auto ground = [&](const char* key, double lo, double hi, bool open_lo, double& value) {
+        if (const auto* n = t.get(key)) {
+            const std::string name = std::string("environment.") + key;
+            if (auto v = p.number(*n, name)) {
+                check_range(p, *n, name, *v, lo, hi, open_lo);
+                value = *v;
+            }
+        }
+    };
+    ground("air_temperature_range_k", 0.0, 40.0, false, out.air_temperature_range_k);
+    ground("relative_humidity_pct", 0.0, 100.0, true, out.relative_humidity_pct);
+    ground("surface_wind_mps", 0.0, 20.0, false, out.surface_wind_mps);
 }
 
 void parse_terrain(Parser& p, const toml::table& t, TerrainConfig& out) {

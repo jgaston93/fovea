@@ -304,8 +304,9 @@ public:
     // frames drawn from now on look through. Until set, EnvironmentState's
     // default. A change remakes the atmosphere's tables on the next frame.
     void set_visibility(double visibility_m);
-    // The day's mean air temperature at the ground (D-061): infrared views'.
-    void set_air_temperature(double celsius);
+    // The air at the ground (D-061, D-062): infrared views' weather, from
+    // the environment's air temperature, range, humidity and wind.
+    void set_surface_weather(const EnvironmentState& environment);
 
     // The weather layers (milestone 6 step 6, D-034), heights above the
     // ellipsoid: those the frames drawn from now on show (fog, rain and

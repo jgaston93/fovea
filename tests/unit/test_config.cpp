@@ -719,6 +719,21 @@ TEST(Config, InfraredChannels) {
         EXPECT_FALSE(e.ok()) << bad;
     }
     EXPECT_FALSE(parse("[environment]\nair_temperature_c = 80\n" + kMinimal).ok());
+    // The air at the ground (D-062): range, humidity, wind.
+    const auto g = parse(
+        "[environment]\nair_temperature_range_k = 18.5\nrelative_humidity_pct = 35\n"
+        "surface_wind_mps = 4.5\n" +
+        kMinimal);
+    ASSERT_TRUE(g.ok()) << g.errors.at(0).to_string();
+    EXPECT_EQ(g.config->environment.air_temperature_range_k, 18.5);
+    EXPECT_EQ(g.config->environment.relative_humidity_pct, 35.0);
+    EXPECT_EQ(g.config->environment.surface_wind_mps, 4.5);
+    EXPECT_EQ(d.config->environment.surface_wind_mps, 2.0);  // FAO-56's, unknown
+    for (const char* bad : {"air_temperature_range_k = -1", "air_temperature_range_k = 50",
+                            "relative_humidity_pct = 0", "relative_humidity_pct = 101",
+                            "surface_wind_mps = -0.5", "surface_wind_mps = 25"}) {
+        EXPECT_FALSE(parse("[environment]\n" + std::string(bad) + "\n" + kMinimal).ok()) << bad;
+    }
 }
 
 // D-057: an observer channel, its defaults and checks.

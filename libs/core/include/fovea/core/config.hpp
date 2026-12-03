@@ -205,9 +205,13 @@ struct EnvironmentConfig {
     double utc_seconds = 15.5 * 3600.0;  // since midnight
     bool time_runs = true;
     double visibility_m = 50000.0;
-    // The air's temperature at the ground, the day's mean (D-061: infrared
-    // views; the day's swing around it is the model's).
+    // The air at the ground, for infrared views (D-061, D-062): the day's
+    // mean temperature at 2 m and its range (high less low), the mean
+    // relative humidity, and the wind at 2 m (FAO-56's 2 m/s where unknown).
     double air_temperature_c = 15.0;
+    double air_temperature_range_k = 12.0;
+    double relative_humidity_pct = 60.0;
+    double surface_wind_mps = 2.0;
     // [[environment.layer]] (step 6): heights above mean sea level, as a
     // host gives them, converted with [host]'s geoid height.
     FixedArray<WeatherLayer, kMaxWeatherLayers> layers;
