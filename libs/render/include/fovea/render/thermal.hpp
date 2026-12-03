@@ -85,13 +85,13 @@ public:
                                const ThermalWeather& weather) noexcept;
 
     static constexpr int kLayers = 40;       // 2.5 cm each: a metre below
-    static constexpr double kStepS = 150.0;  // stable for the conductors here (D-062)
+    static constexpr double kStepS = 100.0;  // the surface layer stable to 20 m/s (D-062)
 
 private:
-    // The stored classes (asphalt, concrete, soil), each sunlit, in shade,
-    // and sunlit with its albedo raised (for per_albedo_k).
+    // The stored classes (asphalt, concrete, soil), each sunlit and sunlit
+    // with its albedo raised (for per_albedo_k).
     static constexpr std::size_t kStored = 3;
-    static constexpr std::size_t kVariants = 3;
+    static constexpr std::size_t kVariants = 2;
     using Profile = std::array<double, kLayers>;  // kelvin, the surface first
     std::array<Profile, kStored * kVariants> profiles_{};
     double at_jd_ = 0.0;  // where the profiles are; 0: none yet

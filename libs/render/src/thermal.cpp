@@ -38,14 +38,14 @@ constexpr Conductor kAsphalt{0.09, 0.957, 1.16, 2401.0 * 963.0};
 // [EICM97 table 15].
 constexpr Conductor kConcrete{0.24, 0.944, 2.16, 2403.0 * 942.0};
 // Bare soil, moist: albedo 0.21, the middle of absorptivity 0.70-0.88
-// for sandy soil [EICM97 table 8]; emissivity 0.961, the middle of
-// ECOSTRESS's loams, 0.947-0.975 [ECO]; heat capacity 2.1 MJ/(m3 K)
+// for sandy soil [EICM97 table 8]; emissivity 0.957, the mean of the 42
+// ECOSTRESS soil spectra described as loam (0.918-0.979) [ECO]; heat capacity 2.1 MJ/(m3 K)
 // [FAO56 eq. 43]; conductivity 1.15 W/(m K), read off [EICM97 fig. 14]
 // saturated at 45-50% porosity (1.0-1.3: uncertain, D-062).
-constexpr Conductor kSoil{0.21, 0.961, 1.15, 2.1e6};
+constexpr Conductor kSoil{0.21, 0.957, 1.15, 2.1e6};
 // Grass: albedo 0.23 [FAO56 ch. 3]; emissivity 0.976, the mean of
-// ECOSTRESS's green grasses (rye sod 0.984, Avena 0.975, Bromus 0.973)
-// [ECO]; FAO-56's reference surface for its evaporation.
+// ECOSTRESS's five green grass spectra (rye sod, Avena, Bromus) [ECO];
+// FAO-56's reference surface for its evaporation.
 constexpr double kGrassAlbedo = 0.23;
 constexpr double kGrassEmissivity = 0.976;
 // Roofs: traditional roofing 5-15% reflective, so 0.10 [EPA08 p. 2];
@@ -113,16 +113,21 @@ double steady_surface_k(double absorbed_sun, double emissivity, const ThermalFor
 // night), the rest heating the air through r_a = 208 / u2 (Box 4): its
 // surface's temperature, iterated with its emission.
 double grass_k(double sun_wm2, const ThermalForcing& f, const ThermalWeather& w) {
+    // FAO-56's floor on the wind at 2 m: 0.5 m/s [FAO56 ch. 3].
     const double u2 = std::max(w.wind_mps, 0.5);
     const double t_c = f.air_k - kKelvin;
     const double es = saturation_kpa(t_c);
     const double delta = 4098.0 * es / ((t_c + 237.3) * (t_c + 237.3));  // eq. 13
     const double gamma = 0.665e-3 * f.pressure_kpa;                      // eq. 8
-    const double rho = f.pressure_kpa / (1.01 * f.air_k * 0.287);        // Annex 3 eq. 3-5
-    const double cp = 1013.0;                                            // J/(kg K), eq. 8's
+    // kg/m3: Annex 3 eq. 3-5 with eq. 3-7's virtual temperature, 1.01 T.
+    const double rho = f.pressure_kpa / (1.01 * f.air_k * 0.287);
+    const double cp = 1013.0;  // J/(kg K), eq. 8's
     const double ra = 208.0 / u2;
-    double ts = f.air_k;
-    for (int k = 0; k < 8; ++k) {
+    // The surface's balance: what its emission leaves of the net radiation,
+    // less the soil's and the evaporation's, heats the air as rho cp (Ts -
+    // Ta) / ra. It falls as Ts rises, so its root is found by bisection
+    // (substitution diverges in calm, cold air).
+    const auto excess = [&](double ts) {
         const double rn = (1.0 - kGrassAlbedo) * sun_wm2 +
                           kGrassEmissivity * (f.sky_wm2 - kSigma * ts * ts * ts * ts);
         const double g = rn * (sun_wm2 > 0.0 ? 0.1 : 0.5);
@@ -130,11 +135,34 @@ double grass_k(double sun_wm2, const ThermalForcing& f, const ThermalWeather& w)
         const double et_mm =
             (0.408 * delta * rn_mj + gamma * 37.0 / (t_c + 273.0) * u2 * (es - f.vapour_kpa)) /
             (delta + gamma * (1.0 + 0.34 * u2));
+        // Dew (a negative evaporation) left out: an assumption (D-062).
         const double latent = std::max(et_mm, 0.0) * 2.45e6 / 3600.0;  // W/m2, lambda 2.45 MJ/kg
-        const double sensible = rn - g - latent;
-        ts = f.air_k + sensible * ra / (rho * cp);
+        return (rn - g - latent) - rho * cp * (ts - f.air_k) / ra;
+    };
+    double lo = f.air_k - 80.0;
+    double hi = f.air_k + 120.0;
+    for (int k = 0; k < 60; ++k) {
+        const double mid = 0.5 * (lo + hi);
+        (excess(mid) > 0.0 ? lo : hi) = mid;
     }
-    return ts;
+    return 0.5 * (lo + hi);
+}
+
+// The surface over a stored profile, its layer below at `below_k`, settled
+// under `sun` (W/m2): the quick response of a pavement's skin to a shadow
+// falling on it, its heat below as the sun left it (D-062).
+double settled_surface_k(const Conductor& m, double sun, const ThermalForcing& f, double h,
+                         double below_k) {
+    constexpr double dx = 1.0 / ThermalModel::kLayers;
+    double t = below_k;
+    for (int k = 0; k < 30; ++k) {
+        const double q = (1.0 - m.albedo) * sun + m.emissivity * f.sky_wm2 -
+                         m.emissivity * kSigma * t * t * t * t - h * (t - f.air_k) -
+                         m.conductivity * (t - below_k) / dx;
+        const double dq = -4.0 * m.emissivity * kSigma * t * t * t - h - m.conductivity / dx;
+        t -= q / dq;
+    }
+    return t;
 }
 
 // One step of a stored class's profile under `sun` (W/m2 on the surface):
@@ -174,6 +202,8 @@ ThermalForcing thermal_forcing(double julian_date_utc, double lat_deg, double lo
     // Pressure from the height [FAO56 eq. 7]; the air's vapour from its mean
     // humidity over the day's high and low [FAO56 eq. 19].
     f.pressure_kpa = 101.3 * std::pow((293.0 - 0.0065 * std::max(alt_m, 0.0)) / 293.0, 5.26);
+    // (The model takes the ground at sea level, alt_m 0: it has no terrain
+    // height, and the eye's isn't the ground's. D-062.)
     const double high = w.air_mean_c + w.air_range_k * profile_mean();
     const double low = high - w.air_range_k;
     f.vapour_kpa =
@@ -246,10 +276,8 @@ void ThermalModel::advance(double jd) noexcept {
             Conductor raised = m;
             raised.albedo += kAlbedoStep;
             auto& sunlit = profiles_[c * kVariants];
-            auto& shaded = profiles_[c * kVariants + 1];
-            auto& paler = profiles_[c * kVariants + 2];
+            auto& paler = profiles_[c * kVariants + 1];
             step_profile(sunlit, m, f.direct_wm2 + f.diffuse_wm2, f, h, bottom, kStepS);
-            step_profile(shaded, m, f.diffuse_wm2, f, h, bottom, kStepS);
             step_profile(paler, raised, f.direct_wm2 + f.diffuse_wm2, f, h, bottom, kStepS);
         }
         at_jd_ += dt_days;
@@ -272,10 +300,17 @@ void ThermalModel::read_out(double jd) noexcept {
         s.per_albedo_k[i] = static_cast<float>((paler_k - sun_k) / kAlbedoStep);
         s.albedo[i] = static_cast<float>(albedo);
     };
+    // A stored class: the sun's history in its profile; out of the sun now,
+    // its skin settled over that history (D-062): at night, the same.
+    const double hc = convection(weather_);
     for (std::size_t c = 0; c < kStored; ++c) {
         const std::size_t base = c * kVariants;
-        put(kStoredIds[c], profiles_[base + 1][0], profiles_[base][0], profiles_[base + 2][0],
-            kStoredClasses[c].albedo);
+        const auto& sunlit = profiles_[base];
+        const double shaded =
+            f.direct_wm2 > 0.0
+                ? settled_surface_k(kStoredClasses[c], f.diffuse_wm2, f, hc, sunlit[1])
+                : sunlit[0];
+        put(kStoredIds[c], shaded, sunlit[0], profiles_[base + 1][0], kStoredClasses[c].albedo);
     }
     const double sun = f.direct_wm2 + f.diffuse_wm2;
     // Grass; its albedo is FAO-56's, held (no per-albedo response).
@@ -284,7 +319,7 @@ void ThermalModel::read_out(double jd) noexcept {
         put(ThermalClass::vegetation, grass_k(f.diffuse_wm2, f, weather_), sunlit, sunlit,
             kGrassAlbedo);
     }
-    const double h = convection(weather_);
+    const double h = hc;
     put(ThermalClass::building,
         steady_surface_k((1.0 - kRoofAlbedo) * f.diffuse_wm2, kRoofEmissivity, f, h),
         steady_surface_k((1.0 - kRoofAlbedo) * sun, kRoofEmissivity, f, h),
@@ -309,21 +344,25 @@ const ThermalScene& ThermalModel::update(double julian_date_utc, const DVec3& ey
                                          const ThermalWeather& weather) noexcept {
     const double jd = julian_date_utc;
     const Geodetic g = ecef_to_geodetic(eye_ecef);
-    // Made afresh: none yet, time gone back or jumped over an hour, the place
-    // moved a tenth of a degree, or the weather changed.
-    const bool fresh = at_jd_ == 0.0 || jd < at_jd_ || jd - at_jd_ > 1.0 / 24.0 ||
+    // Made afresh: none yet, time gone back or jumped over six hours, the
+    // place moved a tenth of a degree, or the ground's weather changed (the
+    // visibility only changes the path, read out each time).
+    ThermalWeather ground = weather;
+    ground.visibility_m = weather_.visibility_m;
+    const bool fresh = at_jd_ == 0.0 || jd < at_jd_ || jd - at_jd_ > 0.25 ||
                        std::abs(g.lat_deg - lat_deg_) > 0.1 ||
-                       std::abs(g.lon_deg - lon_deg_) > 0.1 || !(weather == weather_);
+                       std::abs(g.lon_deg - lon_deg_) > 0.1 || !(ground == weather_);
+    weather_.visibility_m = weather.visibility_m;
     if (fresh) {
         lat_deg_ = g.lat_deg;
         lon_deg_ = g.lon_deg;
-        alt_m_ = g.alt_m;
+        alt_m_ = 0.0;  // the ground at sea level (D-062)
         weather_ = weather;
         for (auto& p : profiles_) {
             p.fill(weather.air_mean_c + kKelvin);
         }
-        // Three days of the same weather: the start's profile forgotten
-        // (D-062 measures how little of it is left).
+        // Three days of the same weather: the start's profile mostly
+        // forgotten (D-062: within half a kelvin of a month's).
         at_jd_ = jd - 3.0;
     }
     advance(jd);

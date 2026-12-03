@@ -112,7 +112,7 @@ float ir_surface(uint c, float sunlit, float albedo) {
 // sun): its incidence over level ground's (D-062: the model's sunlit
 // temperature is level ground's), at most 3 (a slope square to a low sun).
 float ir_sunlit(float3 n, float lit) {
-    const float level = max(-lighting.sun_local.z, 0.1);
+    const float level = max(-lighting.sun_local.z, 0.01);  // the model's own sun cut-off
     return min(saturate(dot(n, lighting.sun)) / level, 3.0) * lit * lighting.sun_up;
 }
 
@@ -134,11 +134,11 @@ float ir_ground(float3 albedo, float sunlit) {
     const float concrete = (1.0 - vegetation) * bright * grey;
     const float asphalt = (1.0 - vegetation) * dark * (1.0 - bright) * grey;
     const float soil = max(1.0 - vegetation - concrete - asphalt, 0.0);
-    const float albedo = clamp(luma, 0.02, 0.6);
-    return vegetation * ir_surface(kIrVegetation, sunlit, albedo) +
-           soil * ir_surface(kIrSoil, sunlit, albedo) +
-           asphalt * ir_surface(kIrAsphalt, sunlit, albedo) +
-           concrete * ir_surface(kIrConcrete, sunlit, albedo);
+    const float proxy = clamp(luma, 0.02, 0.6);
+    return vegetation * ir_surface(kIrVegetation, sunlit, proxy) +
+           soil * ir_surface(kIrSoil, sunlit, proxy) +
+           asphalt * ir_surface(kIrAsphalt, sunlit, proxy) +
+           concrete * ir_surface(kIrConcrete, sunlit, proxy);
 }
 
 // Through `distance_m` of air, toward the air's own temperature (0 here).

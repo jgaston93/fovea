@@ -650,7 +650,7 @@ void parse_environment(Parser& p, const toml::table& t, EnvironmentConfig& out) 
     };
     ground("air_temperature_range_k", 0.0, 40.0, false, out.air_temperature_range_k);
     ground("relative_humidity_pct", 0.0, 100.0, true, out.relative_humidity_pct);
-    ground("surface_wind_mps", 0.0, 40.0, false, out.surface_wind_mps);
+    ground("surface_wind_mps", 0.0, 20.0, false, out.surface_wind_mps);
 }
 
 void parse_terrain(Parser& p, const toml::table& t, TerrainConfig& out) {

@@ -14,8 +14,8 @@
 namespace fovea {
 namespace {
 
-// The model's sunlit level surface of class c at local clock hour h (its
-// zone utc_offset), driven hour by hour from the day before.
+// The model's sunlit level surface of class c at local clock hour h plus
+// `shift_h` (its zone utc_offset), run on through the day from one start.
 struct Day {
     double lat;
     double lon;
@@ -27,12 +27,13 @@ struct Day {
     ThermalWeather weather;
 };
 
-std::array<double, 25> sunlit_c(const Day& d, ThermalClass c) {
+std::array<double, 25> sunlit_c(const Day& d, ThermalClass c, double shift_h = 0.0) {
     ThermalModel model;
     const DVec3 eye = geodetic_to_ecef({d.lat, d.lon, d.alt});
     std::array<double, 25> out{};
     for (int h = 0; h <= 24; ++h) {
-        const double jd = julian_date(d.year, d.month, d.day, 0.0) + (h - d.utc_offset_h) / 24.0;
+        const double jd =
+            julian_date(d.year, d.month, d.day, 0.0) + (h + shift_h - d.utc_offset_h) / 24.0;
         const ThermalScene& s = model.update(jd, eye, d.weather);
         const auto i = static_cast<std::size_t>(c);
         out[static_cast<std::size_t>(h)] =
@@ -43,15 +44,16 @@ std::array<double, 25> sunlit_c(const Day& d, ThermalClass c) {
 
 // Grass against NOAA's U.S. Climate Reference Network: Manhattan 6 SSW,
 // Kansas (39.10 N, 96.61 W, a prairie site), 25 June 2023, a clear day.
-// Its hourly infrared surface temperature (local standard time, the hour's
-// end), read from NCEI's hourly02 file; the day's air 17.0 to 30.0 C, its
-// humidity 27 to 80% (a mean of 50). No wind in the file: FAO-56's 2 m/s.
+// Its hourly infrared surface temperature (local standard time, each the
+// hour's mean, ending at the hour: compared at the half hour before), read
+// from NCEI's hourly02 file; the day's hourly air 16.2 to 30.0 C, its
+// humidity a mean of 49%. No wind in the file: FAO-56's 2 m/s.
 TEST(Thermal, GrassFollowsAMeasuredPrairieDay) {
     Day d{39.10, -96.61, 324.0, 2023, 6, 25, -6.0, {}};
-    d.weather.air_range_k = 13.0;
-    d.weather.air_mean_c = 30.0 - 13.0 * 0.53625;  // the profile's mean (D-062)
-    d.weather.relative_humidity_pct = 50.0;
-    const auto t = sunlit_c(d, ThermalClass::vegetation);
+    d.weather.air_range_k = 30.0 - 16.2;
+    d.weather.air_mean_c = 30.0 - d.weather.air_range_k * 0.53625;  // the profile's mean (D-062)
+    d.weather.relative_humidity_pct = 49.0;
+    const auto t = sunlit_c(d, ThermalClass::vegetation, -0.5);
     // Measured, hour: 00 15.6, 02 15.3, 04 16.8, 06 16.1, 08 21.3, 10 28.6,
     // 12 34.5, 14 36.8, 16 34.3, 18 29.6, 20 23.1, 22 16.8.
     constexpr std::array<std::pair<int, double>, 12> kMeasured = {{{0, 15.6},
@@ -77,8 +79,8 @@ TEST(Thermal, GrassFollowsAMeasuredPrairieDay) {
     }
     const double mean = sum / static_cast<double>(kMeasured.size());
     std::printf("grass: mean error %.1f K, worst %.1f K\n", mean, worst);
-    EXPECT_LT(mean, 3.5);    // D-062 records 2.9
-    EXPECT_LT(worst, 7.0);   // D-062 records 6.3, mid-morning
+    EXPECT_LT(mean, 3.0);    // D-062 records the run's
+    EXPECT_LT(worst, 6.0);   // and its worst
     EXPECT_GT(t[14], 34.0);  // warmer than the air by day
     EXPECT_LT(t[2], 17.0);   // cooler than it by night
 }
@@ -101,14 +103,17 @@ TEST(Thermal, AsphaltFollowsAMeasuredSummerDay) {
         *hottest, static_cast<long>(hot_h), *coolest);
     EXPECT_GE(hot_h, 13);
     EXPECT_LE(hot_h, 16);
-    // The model runs cool: D-062 records 7 K at the peak and 4 K at dawn.
+    // The model runs cool: D-062 records by how much.
     EXPECT_NEAR(*hottest, 64.5, 8.0);
     EXPECT_NEAR(*coolest, 21.0, 5.0);
     EXPECT_GT(*hottest, 35.0 + 15.0);  // far over the air in the sun
 }
 
 // Pavement holds the day's heat into the night; grass is the coolest.
-TEST(Thermal, BeforeDawnPavementIsWarmestAndGrassCoolest) {
+// (Before dawn asphalt and concrete hold the day's heat over grass, and
+// grass is under the air; the night's surfaces are the sunlit day's,
+// nothing to add for a shadow.)
+TEST(Thermal, BeforeDawnPavementIsOverGrassAndShadowsChangeNothing) {
     ThermalModel model;
     ThermalWeather w;
     w.air_mean_c = 25.0;
@@ -119,6 +124,48 @@ TEST(Thermal, BeforeDawnPavementIsWarmestAndGrassCoolest) {
     EXPECT_GT(at(ThermalClass::concrete), at(ThermalClass::vegetation));
     EXPECT_LT(at(ThermalClass::vegetation), 0.0F);  // under the air: a clear sky
     EXPECT_EQ(s.sun_height, 0.0);
+    for (const ThermalClass c :
+         {ThermalClass::asphalt, ThermalClass::concrete, ThermalClass::soil}) {
+        EXPECT_EQ(s.sun_k[static_cast<std::size_t>(c)], 0.0F) << static_cast<int>(c);
+    }
+}
+
+// A shadow falling on sunlit pavement: its skin cools toward what its heat
+// below and the sky give, well under the sunlit surface but over the air.
+TEST(Thermal, AFreshShadowOnPavementKeepsItsHeatBelow) {
+    ThermalModel model;
+    const DVec3 eye = geodetic_to_ecef({34.6372, -86.7751, 200.0});
+    const ThermalScene& s =
+        model.update(julian_date(2026, 6, 21, 19.0 * 3600.0), eye, ThermalWeather{});  // ~2 pm
+    const auto i = static_cast<std::size_t>(ThermalClass::asphalt);
+    EXPECT_GT(s.sun_k[i], 5.0F);
+    EXPECT_GT(s.shade_k[i], 2.0F);
+}
+
+// Calm or cold air: grass's balance has one root, found (no runaway, as
+// substitution had).
+TEST(Thermal, GrassStaysSaneInCalmAndCold) {
+    const DVec3 eye = geodetic_to_ecef({34.6372, -86.7751, 200.0});
+    for (const double mean : {-5.0, 0.0, 15.0, 30.0}) {
+        for (const double wind : {0.0, 0.5, 2.0, 10.0}) {
+            for (const double hour : {3.0, 18.0}) {
+                ThermalWeather w;
+                w.air_mean_c = mean;
+                w.wind_mps = wind;
+                ThermalModel model;
+                const ThermalScene& s =
+                    model.update(julian_date(2026, 6, 21, hour * 3600.0), eye, w);
+                const auto i = static_cast<std::size_t>(ThermalClass::vegetation);
+                const auto sunlit = static_cast<double>(s.shade_k[i] + s.sun_k[i]);
+                // Inside the solver's bracket (-80, +120), not at its edge: a
+                // root found. (Calm noon sun reaches +61 K: D-062's limit,
+                // no free convection in FAO-56's r_a.)
+                EXPECT_GT(sunlit, -70.0) << mean << " C, " << wind << " m/s, " << hour;
+                EXPECT_LT(sunlit, 100.0) << mean << " C, " << wind << " m/s, " << hour;
+                EXPECT_GE(s.sun_k[i], 0.0F);  // the sun only warms it
+            }
+        }
+    }
 }
 
 // A paler surface is cooler in the sun.
@@ -167,8 +214,9 @@ TEST(Thermal, TheClearSkySunIsNearTheMeasured) {
     EXPECT_LT(total, 911.0 * 1.15);
 }
 
-// The extinction: haze's from Shettle and Fenn, fog's from Williams, the
-// continuum's from Roberts, Selby and Biberman (D-062).
+// The extinction at its sources' own points: haze's ratio from Shettle and
+// Fenn, fog's from Williams, and the continuum against Roberts, Selby and
+// Biberman's stated range (D-062).
 TEST(Thermal, ExtinctionFollowsItsSources) {
     ThermalWeather w;
     w.visibility_m = 23000.0;
@@ -178,11 +226,15 @@ TEST(Thermal, ExtinctionFollowsItsSources) {
     EXPECT_NEAR(infrared_extinction_per_m(w, 296.0, 0.0, 101.3), 2.7e-3, 1e-9);
     w.visibility_m = 130.0;
     EXPECT_NEAR(infrared_extinction_per_m(w, 296.0, 0.0, 101.3), 33e-3, 1e-6);
-    // 20 torr of water vapour at 296 K: about 0.32 per km from the continuum.
+    // The continuum: [RSB76] gives water vapour's extinction over 7.9-11.3 um
+    // as 0.1 to 0.4 per km for 4 to 14 torr (lines included; the model takes
+    // the continuum alone, at 10 um): at 14 torr, inside it.
     w.visibility_m = 1e7;
-    const double continuum = infrared_extinction_per_m(w, 296.0, 20.0 / 760.0 * 101.325, 101.3) -
+    const double continuum = infrared_extinction_per_m(w, 296.0, 14.0 / 760.0 * 101.325, 101.3) -
                              infrared_extinction_per_m(w, 296.0, 0.0, 101.3);
-    EXPECT_NEAR(continuum * 1000.0, 0.32, 0.02);
+    std::printf("continuum at 14 torr: %.3f per km\n", continuum * 1000.0);
+    EXPECT_GT(continuum * 1000.0, 0.1);
+    EXPECT_LT(continuum * 1000.0, 0.4);
 }
 
 // Every land class inside the automatic setting, in shade and in the sun.

@@ -729,9 +729,9 @@ TEST(Config, InfraredChannels) {
     EXPECT_EQ(g.config->environment.relative_humidity_pct, 35.0);
     EXPECT_EQ(g.config->environment.surface_wind_mps, 4.5);
     EXPECT_EQ(d.config->environment.surface_wind_mps, 2.0);  // FAO-56's, unknown
-    for (const char* bad :
-         {"air_temperature_range_k = -1", "air_temperature_range_k = 50",
-          "relative_humidity_pct = 0", "relative_humidity_pct = 101", "surface_wind_mps = -0.5"}) {
+    for (const char* bad : {"air_temperature_range_k = -1", "air_temperature_range_k = 50",
+                            "relative_humidity_pct = 0", "relative_humidity_pct = 101",
+                            "surface_wind_mps = -0.5", "surface_wind_mps = 25"}) {
         EXPECT_FALSE(parse("[environment]\n" + std::string(bad) + "\n" + kMinimal).ok()) << bad;
     }
 }
