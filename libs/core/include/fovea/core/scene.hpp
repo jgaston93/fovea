@@ -107,7 +107,8 @@ struct EnvironmentState {
     // Frozen unless a writer starts it (config's default does), so state
     // made in code, tests' included, draws the same every time.
     bool time_runs = false;
-    double visibility_m = 50000.0;                       // drawn from step 3
+    double visibility_m = 50000.0;    // drawn from step 3
+    double air_temperature_c = 15.0;  // the day's mean at the ground (D-061, infrared)
     FixedArray<WeatherLayer, kMaxWeatherLayers> layers;  // step 6
 };
 

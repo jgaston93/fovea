@@ -182,6 +182,11 @@ float4 fs_terrain(TerrainVertex i) : SV_Target {
     const float2 shade = shadowed(
         shadow_lit(terrain_shadow_maps, terrain_shadow_sampler, i.rel, normalize(i.normal),
                    ddx(i.rel), ddy(i.rel)));
+    if (lighting.infrared != 0) {
+        // Infrared (D-061): its temperature, the sun's share where it falls.
+        const float sunlit = slope * shade.x * lighting.sun_up;
+        return ir_pixel(ir_through(ir_ground(albedo, sunlit), length(i.rel)), 1.0);
+    }
     // Under rain or snow, their overcast's light alone (step 6).
     const float kind = precipitation_over(i.rel);
     const float3 e = kind > 0.5

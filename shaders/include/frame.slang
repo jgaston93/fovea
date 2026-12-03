@@ -38,8 +38,14 @@ struct ViewLighting {
     uint layer_count;
     float ground_radius_m;  // the atmosphere's bottom radius: weather heights are above it
     float3 up;
-    float unused3;
+    uint infrared;  // an infrared view (D-061): the scene's shaders write temperatures
     float4 layer[6];
+    // Infrared (D-061, thermal.hpp), kelvin over the air: x the clear sky's
+    // drop overhead, y the air's extinction per metre; each surface class's
+    // temperature out of the sun now and what full sun on it adds.
+    float4 ir;
+    float4 ir_base[2];
+    float4 ir_sun[2];
 };
 
 // Written by the sky's compute passes for each view: mirrored as ViewSky in
@@ -73,6 +79,74 @@ static const float3 kAirglow = float3(0.55, 0.65, 0.6) * (2e-5 / kPi);
 [[vk::binding(6, FRAME_SET)]] Texture2DArray<float> shadow_maps;
 // Nearest-texel, the comparison made in shadow_lit.
 [[vk::binding(7, FRAME_SET)]] SamplerState shadow_sampler;
+
+// Infrared views (D-061). The scene pass writes each pixel's apparent
+// temperature over the air's, in kelvin, plus kIrOffset: the HDR target's
+// half floats are then fine (0.03 K at 64), and nothing in the resolve meets
+// a negative. The tone-map pass turns it into the sensor's grey.
+static const float kIrOffset = 64.0;
+// The surface classes (thermal.hpp's ThermalClass).
+static const uint kIrVegetation = 0;
+static const uint kIrSoil = 1;
+static const uint kIrAsphalt = 2;
+static const uint kIrConcrete = 3;
+static const uint kIrBuilding = 5;
+
+float ir_base(uint c) {
+    return lighting.ir_base[c / 4][c % 4];
+}
+float ir_sun(uint c) {
+    return lighting.ir_sun[c / 4][c % 4];
+}
+
+// A surface's temperature over the air: class c's, with the sun on it as
+// `sunlit` (its incidence, 0 in shadow) and taken in as `absorbs` (1 minus
+// its albedo).
+float ir_surface(uint c, float sunlit, float absorbs) {
+    return ir_base(c) + ir_sun(c) * absorbs * sunlit;
+}
+
+// The ground's, from its photograph (linear albedo; D-061's first cut, till
+// a materials layer): green over red and blue is vegetation; of the rest,
+// grey and bright is concrete, grey and dark asphalt, the rest bare soil. Darker absorbs
+// more of the sun, which gives the picture its texture.
+float ir_ground(float3 albedo, float sunlit) {
+    const float sum = albedo.r + albedo.g + albedo.b + 1e-4;
+    const float luma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+    const float green = (2.0 * albedo.g - albedo.r - albedo.b) / sum;
+    const float vegetation = smoothstep(0.0, 0.16, green);
+    const float bright = smoothstep(0.10, 0.22, luma);
+    const float dark = 1.0 - smoothstep(0.04, 0.10, luma);
+    // Pavement is grey; bare soil, however pale or dark, has colour.
+    const float top = max(albedo.r, max(albedo.g, albedo.b));
+    const float saturation = (top - min(albedo.r, min(albedo.g, albedo.b))) / max(top, 1e-4);
+    const float grey = 1.0 - smoothstep(0.12, 0.30, saturation);
+    const float concrete = (1.0 - vegetation) * bright * grey;
+    const float asphalt = (1.0 - vegetation) * dark * (1.0 - bright) * grey;
+    const float soil = max(1.0 - vegetation - concrete - asphalt, 0.0);
+    const float absorbs = clamp(1.0 - 1.5 * luma, 0.1, 0.95);
+    return vegetation * ir_surface(kIrVegetation, sunlit, absorbs) +
+           soil * ir_surface(kIrSoil, sunlit, absorbs) +
+           asphalt * ir_surface(kIrAsphalt, sunlit, absorbs) +
+           concrete * ir_surface(kIrConcrete, sunlit, absorbs);
+}
+
+// Through `distance_m` of air, toward the air's own temperature (0 here).
+float ir_through(float over_air, float distance_m) {
+    return over_air * exp(-lighting.ir.y * distance_m);
+}
+
+// The sky along a ray `height` (the sine of its elevation) up: cold
+// overhead, the air's at the horizon, where the path through it is long.
+float ir_sky(float height) {
+    return -lighting.ir.x * sqrt(saturate(height));
+}
+
+// What the scene pass writes for a temperature over the air.
+float4 ir_pixel(float over_air, float alpha) {
+    const float t = max(over_air + kIrOffset, 0.0);
+    return float4(t, t, t, alpha);
+}
 
 // How much of the shadow light reaches a point relative to the eye (ECEF,
 // metres) with normal n: the first cascade whose map holds it, its depth

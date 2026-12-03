@@ -68,9 +68,15 @@ struct ViewLighting {
     std::uint32_t layer_count = 0;
     float ground_radius_m = 0.0F;  // the atmosphere's bottom radius: weather heights are above it
     std::array<float, 3> up{0.0F, 0.0F, 1.0F};
-    float unused3 = 0.0F;
+    std::uint32_t infrared = 0;  // an infrared view (D-061): temperatures, not light
     std::array<std::array<float, 4>, kMaxWeatherLayers> layer{};
+    // Infrared (D-061; thermal.hpp), kelvin over the air: x the clear sky's
+    // drop overhead, y the air's extinction per metre; each class's base and
+    // full sun (ThermalClass's order).
+    std::array<float, 4> ir{};
+    std::array<std::array<float, 4>, 2> ir_base{};
+    std::array<std::array<float, 4>, 2> ir_sun{};
 };
-static_assert(sizeof(ViewLighting) == 480, "must match ViewLighting in frame.slang");
+static_assert(sizeof(ViewLighting) == 560, "must match ViewLighting in frame.slang");
 
 }  // namespace fovea

@@ -146,6 +146,7 @@ SkyBodies sky_bodies(double julian_date_utc) noexcept {
     const double gmst_deg = 15.0 * (18.697374558 + 24.06570982441908 * n);
 
     SkyBodies out;
+    out.julian_date = julian_date_utc;
     out.sun = ecliptic_to_ecef(lambda_sun, 0.0, obliquity, gmst_deg);
 
     // The moon (Meeus ch. 47), in terrestrial time.

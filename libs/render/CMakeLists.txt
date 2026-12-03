@@ -8,6 +8,7 @@ add_library(fovea_render STATIC
     src/particle_pack.cpp
     src/resolve.cpp
     src/scene_view.cpp
+    src/thermal.cpp
     src/shadow_cascades.cpp
     src/terrain_cache.cpp
     src/terrain_lod.cpp

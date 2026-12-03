@@ -766,3 +766,52 @@ TEST(Sky, TheMoonsLitSideFacesTheSun) {
 
 }  // namespace
 }  // namespace fovea
+
+namespace fovea {
+namespace {
+
+// An infrared view (D-061): grey, the clear sky cold against the sunlit
+// ground by day (white hot: darker), turned round black hot.
+TEST(Infrared, GreyColdSkyWarmGroundAndBlackHotInverts) {
+    constexpr std::uint32_t kW = 64;
+    constexpr std::uint32_t kH = 64;
+    auto r = make_offscreen({{kW, kH}, {kW, kH}});
+    FOVEA_NEED_VULKAN(r);
+    r->set_sky(at_utc(6, 21, 19.0));  // early afternoon at KHSV
+    r->set_air_temperature(25.0);
+    // Level: the top half sky, the bottom half the grid's ground.
+    SceneView white = view_towards(0.0, 0.0, kW, kH, 30.0, 20.0);
+    white.infrared = true;
+    white.sensor.noise_k = 0.0;
+    SceneView black = white;
+    black.sensor.polarity = Polarity::black_hot;
+    r->draw_scene_frame(std::vector<SceneView>{white, black});
+    const auto mean = [&](const std::vector<std::uint8_t>& px, std::uint32_t y0, std::uint32_t y1) {
+        double sum = 0.0;
+        for (std::uint32_t y = y0; y < y1; ++y) {
+            for (std::uint32_t x = 0; x < kW; ++x) {
+                sum += px[(y * kW + x) * 4];
+            }
+        }
+        return sum / static_cast<double>((y1 - y0) * kW);
+    };
+    const auto w = r->read_back_rgba(0);
+    const auto b = r->read_back_rgba(1);
+    int coloured = 0;
+    for (std::size_t i = 0; i < w.size(); i += 4) {
+        coloured += (w[i] != w[i + 1] || w[i] != w[i + 2]) ? 1 : 0;
+    }
+    EXPECT_EQ(coloured, 0);  // grey
+    const double sky_w = mean(w, 2, kH / 2 - 4);
+    const double ground_w = mean(w, kH / 2 + 8, kH - 2);
+    const double sky_b = mean(b, 2, kH / 2 - 4);
+    const double ground_b = mean(b, kH / 2 + 8, kH - 2);
+    std::printf("infrared: white hot sky %.0f ground %.0f; black hot sky %.0f ground %.0f\n", sky_w,
+                ground_w, sky_b, ground_b);
+    EXPECT_LT(sky_w + 40.0, ground_w);
+    EXPECT_GT(sky_b, ground_b + 40.0);
+    EXPECT_EQ(r->validation_messages(), 0U);
+}
+
+}  // namespace
+}  // namespace fovea

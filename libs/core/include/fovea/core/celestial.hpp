@@ -32,6 +32,7 @@ constexpr double julian_date(std::int64_t year, unsigned month, unsigned day,
 }
 
 struct SkyBodies {
+    double julian_date = 0.0;  // UTC, what they were placed for (0: placed by hand)
     DVec3 sun{0.0, 0.0, 1.0};  // towards the sun from the Earth's centre, unit, ECEF
     DVec3 moon_m{0.0};         // the moon's centre, ECEF metres (its direction from an eye
                                // there is moon_m - eye: the parallax, up to a degree)

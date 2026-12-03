@@ -102,6 +102,10 @@ struct SceneView {
     float tan_height = 1.0F;
     // An observer's view (D-057): entities' models are drawn in it (D-059).
     bool shows_entity_models = false;
+    // An infrared view (D-061): temperatures, not light, and the sensor's
+    // look in place of the tone map; its level and span NaN: the scene's.
+    bool infrared = false;
+    SensorConfig sensor;
 };
 
 // The reference scene for a view with no host: its body level and facing
@@ -300,6 +304,8 @@ public:
     // frames drawn from now on look through. Until set, EnvironmentState's
     // default. A change remakes the atmosphere's tables on the next frame.
     void set_visibility(double visibility_m);
+    // The day's mean air temperature at the ground (D-061): infrared views'.
+    void set_air_temperature(double celsius);
 
     // The weather layers (milestone 6 step 6, D-034), heights above the
     // ellipsoid: those the frames drawn from now on show (fog, rain and

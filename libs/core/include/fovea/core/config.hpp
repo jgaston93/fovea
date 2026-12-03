@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -53,9 +54,26 @@ inline constexpr double kMaxObserverDistanceM = 5000.0;
 inline constexpr double kMinObserverElevationDeg = -10.0;
 inline constexpr double kMaxObserverElevationDeg = 89.0;
 
+// A channel's sensor (D-061): an infrared camera's thermal image, its look.
+// Its level and span are in kelvin of apparent temperature; NaN: set from the
+// scene (the land's and sky's temperatures now).
+enum class Polarity : std::uint8_t { white_hot, black_hot };
+struct SensorConfig {
+    Polarity polarity = Polarity::white_hot;
+    double level_k = std::numeric_limits<double>::quiet_NaN();  // the middle grey's temperature
+    double span_k = std::numeric_limits<double>::quiet_NaN();   // black to white
+    double noise_k = 0.08;  // the noise's standard deviation, each pixel each frame
+    double blur_px = 0.6;   // the optics' blur, a Gaussian's sigma in render pixels
+};
+
+// What a channel shows (D-061): visible light, or an infrared camera's image.
+enum class ChannelMode : std::uint8_t { visual, infrared };
+
 struct ChannelConfig {
     std::string name;
-    int monitor = 0;  // platform monitor index, >= 0; existence is checked at window creation
+    ChannelMode mode = ChannelMode::visual;
+    SensorConfig sensor;  // infrared: its look
+    int monitor = 0;      // platform monitor index, >= 0; existence is checked at window creation
     PresentMode present_mode = PresentMode::fifo;
     std::uint32_t render_width = 0;
     std::uint32_t render_height = 0;
@@ -187,6 +205,9 @@ struct EnvironmentConfig {
     double utc_seconds = 15.5 * 3600.0;  // since midnight
     bool time_runs = true;
     double visibility_m = 50000.0;
+    // The air's temperature at the ground, the day's mean (D-061: infrared
+    // views; the day's swing around it is the model's).
+    double air_temperature_c = 15.0;
     // [[environment.layer]] (step 6): heights above mean sea level, as a
     // host gives them, converted with [host]'s geoid height.
     FixedArray<WeatherLayer, kMaxWeatherLayers> layers;

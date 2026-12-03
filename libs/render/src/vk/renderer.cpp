@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,7 @@
 
 #include "fovea/core/geodesy.hpp"
 #include "fovea/render/renderer.hpp"
+#include "fovea/render/thermal.hpp"
 #include "overlay_ui.hpp"
 #include "particles.hpp"
 #include "shaders/kCsAerial.hpp"
@@ -160,9 +162,14 @@ static_assert(sizeof(ScenePush) == 84, "must match ScenePush in reference_scene.
 struct TonemapPush {
     float exposure = 1.0F;
     std::uint32_t encode_srgb = 1;
-    float unused[2] = {};  // NOLINT(modernize-avoid-c-arrays): matches the shader's float2
+    std::uint32_t infrared = 0;  // the sensor's look in place of the tone map (D-061)
+    std::uint32_t frame = 0;     // its noise's seed
+    float level = 0.0F;          // infrared: the middle grey, as the scene pass wrote it
+    float span = 1.0F;           // black to white, kelvin (negative: black hot)
+    float noise = 0.0F;          // kelvin, standard deviation
+    float blur = 0.0F;           // render pixels, sigma
 };
-static_assert(sizeof(TonemapPush) == 16, "must match TonemapPush in reference_scene.slang");
+static_assert(sizeof(TonemapPush) == 32, "must match TonemapPush in reference_scene.slang");
 
 [[noreturn]] void fail(const std::string& what) {
     throw std::runtime_error(what);
@@ -518,6 +525,11 @@ struct Renderer::Impl {
     std::vector<ShadowCascades> view_cascades;
     std::vector<bool> terrain_casts;
     std::vector<bool> shadows_lit;  // a light casts this frame: else the maps are only cleared
+    // Infrared views (D-061): the day's mean air, the visibility, and each
+    // view's sensor setting this frame (kelvin over the air).
+    double air_temperature_c = EnvironmentState{}.air_temperature_c;
+    double visibility_m = EnvironmentState{}.visibility_m;
+    std::vector<std::array<float, 2>> ir_setting;  // level, span
     std::vector<SkyViewInput> sky_inputs;
     bool drew_scene = false;
     // The last frame's sun and first view's eye (ECEF), to tell a jump (the
@@ -1259,6 +1271,7 @@ void Renderer::Impl::create_scene_resources(std::span<const VkExtent2D> render_e
     view_cascades.resize(count);
     terrain_casts.assign(count, false);
     shadows_lit.assign(count, false);
+    ir_setting.assign(count, {0.0F, 1.0F});
     std::array<VkWriteDescriptorSet, 6> fws{};
     for (std::uint32_t b = 0; b < fws.size(); ++b) {
         fws[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1533,6 +1546,16 @@ void Renderer::Impl::record_sky(VkCommandBuffer cmd, std::size_t slot,
         // redrawn before its scene, when a light casts).
         shadows->ready(cmd);
     }
+    // Infrared views' temperatures (D-061): once a frame, at the first such
+    // view's eye (they differ little across a site's views).
+    std::optional<ThermalScene> thermal;
+    for (std::size_t i = 0; i < hdr.size(); ++i) {
+        const SceneView view = i < views.size() ? views[i] : SceneView{};
+        if (view.infrared && !thermal) {
+            thermal =
+                thermal_scene(sky.julian_date, view.eye_ecef, air_temperature_c, visibility_m);
+        }
+    }
     for (std::size_t i = 0; i < hdr.size(); ++i) {
         const SceneView view = i < views.size() ? views[i] : SceneView{};
         // The sun from the Earth's centre (its parallax is 9 arc-seconds),
@@ -1588,6 +1611,23 @@ void Renderer::Impl::record_sky(VkCommandBuffer cmd, std::size_t slot,
         }
         l.ground_radius_m = static_cast<float>(sky_tables->atmosphere().bottom_radius_km * 1000.0);
         fill_weather(l, weather, eye.alt_m, up);
+        if (view.infrared && thermal) {
+            const ThermalScene& th = *thermal;
+            l.infrared = 1;
+            l.ir = {static_cast<float>(th.sky_drop_k), static_cast<float>(th.extinction_per_m),
+                    0.0F, 0.0F};
+            for (std::size_t c = 0; c < kThermalClasses; ++c) {
+                l.ir_base[c / 4][c % 4] = th.base_k[c];
+                l.ir_sun[c / 4][c % 4] = th.sun_k[c];
+            }
+            // The sensor's setting: the config's, else the scene's (D-061).
+            const double grey =
+                std::isnan(view.sensor.level_k) ? th.level_k : view.sensor.level_k - th.air_k;
+            const double span = std::isnan(view.sensor.span_k) ? th.span_k : view.sensor.span_k;
+            ir_setting[i] = {
+                static_cast<float>(grey),
+                static_cast<float>(view.sensor.polarity == Polarity::black_hot ? -span : span)};
+        }
         const std::uint32_t at = lighting_offset(slot, i);
         std::memcpy(static_cast<std::uint8_t*>(lighting_mapped) + at, &l, sizeof(l));
         (void)vmaFlushAllocation(allocator, lighting_memory, at, sizeof(l));
@@ -1782,9 +1822,13 @@ void Renderer::Impl::record_scene(VkCommandBuffer cmd, std::size_t slot, std::si
     // order).
     begin_pass(cmd, t.view, t.extent, t.depth_view, VK_ATTACHMENT_LOAD_OP_LOAD,
                VK_ATTACHMENT_STORE_OP_NONE, VK_ATTACHMENT_LOAD_OP_LOAD);
-    stars->record(cmd, view, sky, t.extent, lighting_offset(slot, i));
-    if (terrain) {
-        terrain->draw_lights(cmd, view, t.extent, lighting_offset(slot, i));
+    // Not in an infrared view (D-061): the stars' and lights' light isn't
+    // its; they aren't drawn there yet.
+    if (!view.infrared) {
+        stars->record(cmd, view, sky, t.extent, lighting_offset(slot, i));
+        if (terrain) {
+            terrain->draw_lights(cmd, view, t.extent, lighting_offset(slot, i));
+        }
     }
     vkCmdEndRendering(cmd);
     // The particle pass's GPU time (D-042): its two timestamps, written
@@ -1797,7 +1841,7 @@ void Renderer::Impl::record_scene(VkCommandBuffer cmd, std::size_t slot, std::si
         }
     };
     particle_stamp(2);
-    if (particles && particles->count(static_cast<std::uint32_t>(slot)) > 0) {
+    if (particles && particles->count(static_cast<std::uint32_t>(slot)) > 0 && !view.infrared) {
         // Particle volumes (D-040, D-041), over the stars and lights,
         // reading the resolved depth: after the writes to the target and the
         // depth tests. The next frame's depth barrier waits for the read
@@ -1937,6 +1981,15 @@ std::uint32_t Renderer::Impl::draw(const DrawRequest& request) {
         TonemapPush push;
         push.exposure = i < request.views.size() ? request.views[i].exposure : 1.0F;
         push.encode_srgb = is_srgb(format) ? 0U : 1U;
+        if (request.scene && i < request.views.size() && request.views[i].infrared) {
+            const SensorConfig& sensor = request.views[i].sensor;
+            push.infrared = 1;
+            push.frame = static_cast<std::uint32_t>(frame_number);
+            push.level = ir_setting[i][0];
+            push.span = ir_setting[i][1];
+            push.noise = static_cast<float>(sensor.noise_k);
+            push.blur = static_cast<float>(sensor.blur_px);
+        }
         vkCmdPushConstants(f.cmd, tonemap_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push),
                            &push);
         draw_fullscreen(f.cmd, target, extent);
@@ -2333,7 +2386,12 @@ void Renderer::set_sky(const SkyBodies& sky) {
     impl_->sky = sky;
 }
 
+void Renderer::set_air_temperature(double celsius) {
+    impl_->air_temperature_c = celsius;
+}
+
 void Renderer::set_visibility(double visibility_m) {
+    impl_->visibility_m = visibility_m;
     if (impl_->sky_tables) {
         impl_->sky_tables->set_visibility(visibility_m);
     }
