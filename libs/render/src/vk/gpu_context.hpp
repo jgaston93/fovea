@@ -70,13 +70,16 @@ struct ViewLighting {
     std::array<float, 3> up{0.0F, 0.0F, 1.0F};
     std::uint32_t infrared = 0;  // an infrared view (D-061): temperatures, not light
     std::array<std::array<float, 4>, kMaxWeatherLayers> layer{};
-    // Infrared (D-061; thermal.hpp), kelvin over the air: x the clear sky's
-    // drop overhead, y the air's extinction per metre; each class's base and
-    // full sun (ThermalClass's order).
+    // Infrared (D-061, D-062; thermal.hpp), kelvin over the air: x the
+    // sky's temperature under the air's, y the air's extinction per metre;
+    // each class (ThermalClass's order) in shade, what level sun adds, its
+    // sunlit change per unit of albedo, and its albedo.
     std::array<float, 4> ir{};
-    std::array<std::array<float, 4>, 2> ir_base{};
+    std::array<std::array<float, 4>, 2> ir_shade{};
     std::array<std::array<float, 4>, 2> ir_sun{};
+    std::array<std::array<float, 4>, 2> ir_per_albedo{};
+    std::array<std::array<float, 4>, 2> ir_albedo{};
 };
-static_assert(sizeof(ViewLighting) == 560, "must match ViewLighting in frame.slang");
+static_assert(sizeof(ViewLighting) == 624, "must match ViewLighting in frame.slang");
 
 }  // namespace fovea

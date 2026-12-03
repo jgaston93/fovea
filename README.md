@@ -18,7 +18,7 @@ Fovea is in active development. The first database covers Huntsville Internation
 - **Sky and light:** physically based sky and aerial perspective, sun, moon and stars at any date and time, shadows, and lit windows at night.
 - **Airport lights:** runway edge, threshold and end, centreline and touchdown zone lights and PAPIs, laid out from the FAA's data and standard (AC 150/5340-30J) and drawn as points with their colours by side and through the air and fog.
 - **Weather:** visibility and ground fog.
-- **Infrared views:** a channel in `mode = "infrared"` shows a thermal camera's picture in grey, white or black hot: surfaces' temperatures from a simple model of the day's sun and the night's cooling, with the sensor's blur, noise and automatic gain (D-061; `docs/milestone-sensors.md`).
+- **Infrared views:** a channel in `mode = "infrared"` shows a thermal camera's picture in grey, white or black hot: surfaces' temperatures from a surface energy balance with published properties, checked against measured days (D-062), with the sensor's blur, noise and automatic gain (D-061; `docs/milestone-sensors.md`).
 - **Host control:** a host drives the eyepoint, time and weather over CIGI, and asks for terrain heights (HAT/HOT).
 - **Particle volumes:** a simulation's dust, smoke or spray, received over UDP as a stream of anisotropic Gaussian clusters, or puffs (D-039, D-053) and drawn in every view as lit, soft volumes that meet the ground without a seam (D-040) shadow themselves (D-041), and break up into swirling billows (D-043), with ragged edges if asked (D-051); or drawn as one volume, far cheaper with many (D-052), its light scattered many times inside it (D-054).
 

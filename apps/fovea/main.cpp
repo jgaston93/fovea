@@ -412,6 +412,9 @@ fovea::EnvironmentState environment_state(const fovea::EnvironmentConfig& e, fov
     s.time_runs = e.time_runs;
     s.visibility_m = e.visibility_m;
     s.air_temperature_c = e.air_temperature_c;
+    s.air_temperature_range_k = e.air_temperature_range_k;
+    s.relative_humidity_pct = e.relative_humidity_pct;
+    s.surface_wind_mps = e.surface_wind_mps;
     for (fovea::WeatherLayer layer : e.layers) {
         layer.base_m += geoid_height_m;
         (void)s.layers.push_back(layer);
@@ -451,7 +454,7 @@ int run_headless(const Options& options, const fovea::DisplayConfig& config) {
     const fovea::EnvironmentState environment = environment_state(
         config.environment, fovea::now(), config.host ? config.host->geoid_height_m : 0.0);
     renderer->set_visibility(environment.visibility_m);
-    renderer->set_air_temperature(environment.air_temperature_c);
+    renderer->set_surface_weather(environment);
     renderer->set_weather(environment.layers.span());
     for (std::uint32_t f = 0; f < options.frames; ++f) {
         renderer->set_sky(fovea::sky_bodies(fovea::julian_date_at(environment, fovea::now())));

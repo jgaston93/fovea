@@ -1907,7 +1907,9 @@ TEST(TerrainRender, AnInfraredViewDrawsTerrainAndAllocatesNothing) {
     }
     (void)r->load_terrain(open_db(dir), TerrainOptions{});
     r->set_sky(sky_bodies(julian_date(2026, 6, 21, 19.0 * 3600.0)));
-    r->set_air_temperature(25.0);
+    EnvironmentState air;
+    air.air_temperature_c = 25.0;
+    r->set_surface_weather(air);
     const GeoBounds b = tile_bounds(s.root_key);
     SceneView v = view_at({(b.south_deg + b.north_deg) / 2, (b.west_deg + b.east_deg) / 2, 120.0},
                           120.0, -90.0);

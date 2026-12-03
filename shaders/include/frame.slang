@@ -40,12 +40,15 @@ struct ViewLighting {
     float3 up;
     uint infrared;  // an infrared view (D-061): the scene's shaders write temperatures
     float4 layer[6];
-    // Infrared (D-061, thermal.hpp), kelvin over the air: x the clear sky's
-    // drop overhead, y the air's extinction per metre; each surface class's
-    // temperature out of the sun now and what full sun on it adds.
+    // Infrared (D-061, D-062; thermal.hpp), kelvin over the air: x the
+    // sky's temperature under the air's, y the air's extinction per metre;
+    // each surface class in shade, what level sun adds, its sunlit change per
+    // unit of albedo, and its albedo.
     float4 ir;
-    float4 ir_base[2];
+    float4 ir_shade[2];
     float4 ir_sun[2];
+    float4 ir_per_albedo[2];
+    float4 ir_albedo[2];
 };
 
 // Written by the sky's compute passes for each view: mirrored as ViewSky in
@@ -92,18 +95,25 @@ static const uint kIrAsphalt = 2;
 static const uint kIrConcrete = 3;
 static const uint kIrBuilding = 5;
 
-float ir_base(uint c) {
-    return lighting.ir_base[c / 4][c % 4];
-}
-float ir_sun(uint c) {
-    return lighting.ir_sun[c / 4][c % 4];
+float ir_class(float4 v[2], uint c) {
+    return v[c / 4][c % 4];
 }
 
-// A surface's temperature over the air: class c's, with the sun on it as
-// `sunlit` (its incidence, 0 in shadow) and taken in as `absorbs` (1 minus
-// its albedo).
-float ir_surface(uint c, float sunlit, float absorbs) {
-    return ir_base(c) + ir_sun(c) * absorbs * sunlit;
+// A surface's temperature over the air (D-062): class c's in shade, plus the
+// sun's share as `sunlit` (its incidence over level ground's, 0 in shadow)
+// at albedo `albedo`, about the class's own by its modelled sensitivity.
+float ir_surface(uint c, float sunlit, float albedo) {
+    const float sun = ir_class(lighting.ir_sun, c) +
+                      ir_class(lighting.ir_per_albedo, c) * (albedo - ir_class(lighting.ir_albedo, c));
+    return ir_class(lighting.ir_shade, c) + max(sun, 0.0) * sunlit;
+}
+
+// The sun's share on a surface of normal n, shadowed by `lit` (1 in full
+// sun): its incidence over level ground's (D-062: the model's sunlit
+// temperature is level ground's), at most 3 (a slope square to a low sun).
+float ir_sunlit(float3 n, float lit) {
+    const float level = max(-lighting.sun_local.z, 0.1);
+    return min(saturate(dot(n, lighting.sun)) / level, 3.0) * lit * lighting.sun_up;
 }
 
 // The ground's, from its photograph (linear albedo; D-061's first cut, till
@@ -124,11 +134,11 @@ float ir_ground(float3 albedo, float sunlit) {
     const float concrete = (1.0 - vegetation) * bright * grey;
     const float asphalt = (1.0 - vegetation) * dark * (1.0 - bright) * grey;
     const float soil = max(1.0 - vegetation - concrete - asphalt, 0.0);
-    const float absorbs = clamp(1.0 - 1.5 * luma, 0.1, 0.95);
-    return vegetation * ir_surface(kIrVegetation, sunlit, absorbs) +
-           soil * ir_surface(kIrSoil, sunlit, absorbs) +
-           asphalt * ir_surface(kIrAsphalt, sunlit, absorbs) +
-           concrete * ir_surface(kIrConcrete, sunlit, absorbs);
+    const float albedo = clamp(luma, 0.02, 0.6);
+    return vegetation * ir_surface(kIrVegetation, sunlit, albedo) +
+           soil * ir_surface(kIrSoil, sunlit, albedo) +
+           asphalt * ir_surface(kIrAsphalt, sunlit, albedo) +
+           concrete * ir_surface(kIrConcrete, sunlit, albedo);
 }
 
 // Through `distance_m` of air, toward the air's own temperature (0 here).
@@ -136,10 +146,11 @@ float ir_through(float over_air, float distance_m) {
     return over_air * exp(-lighting.ir.y * distance_m);
 }
 
-// The sky along a ray `height` (the sine of its elevation) up: cold
-// overhead, the air's at the horizon, where the path through it is long.
+// The sky (D-062): its effective temperature, the clear sky's long-wave
+// as a black body, the same in every direction (no source read gave its
+// change with elevation in the window).
 float ir_sky(float height) {
-    return -lighting.ir.x * sqrt(saturate(height));
+    return -lighting.ir.x;
 }
 
 // What the scene pass writes for a temperature over the air.

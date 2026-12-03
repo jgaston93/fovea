@@ -528,7 +528,8 @@ struct Renderer::Impl {
     std::vector<bool> shadows_lit;  // a light casts this frame: else the maps are only cleared
     // Infrared views (D-061): the day's mean air, the visibility, and each
     // view's sensor setting this frame (kelvin over the air).
-    double air_temperature_c = EnvironmentState{}.air_temperature_c;
+    ThermalWeather surface_weather;  // its visibility set with set_visibility's
+    ThermalModel thermal_model;      // kept between frames (D-062)
     double visibility_m = EnvironmentState{}.visibility_m;
     std::vector<std::array<float, 2>> ir_setting;  // level, span
     std::vector<SkyViewInput> sky_inputs;
@@ -1549,12 +1550,12 @@ void Renderer::Impl::record_sky(VkCommandBuffer cmd, std::size_t slot,
     }
     // Infrared views' temperatures (D-061): once a frame, at the first such
     // view's eye (they differ little across a site's views).
-    std::optional<ThermalScene> thermal;
+    const ThermalScene* thermal = nullptr;
     for (std::size_t i = 0; i < hdr.size(); ++i) {
         const SceneView view = i < views.size() ? views[i] : SceneView{};
-        if (view.infrared && !thermal) {
-            thermal =
-                thermal_scene(sky.julian_date, view.eye_ecef, air_temperature_c, visibility_m);
+        if (view.infrared && thermal == nullptr) {
+            surface_weather.visibility_m = visibility_m;
+            thermal = &thermal_model.update(sky.julian_date, view.eye_ecef, surface_weather);
         }
     }
     for (std::size_t i = 0; i < hdr.size(); ++i) {
@@ -1612,14 +1613,16 @@ void Renderer::Impl::record_sky(VkCommandBuffer cmd, std::size_t slot,
         }
         l.ground_radius_m = static_cast<float>(sky_tables->atmosphere().bottom_radius_km * 1000.0);
         fill_weather(l, weather, eye.alt_m, up);
-        if (view.infrared && thermal) {
+        if (view.infrared && thermal != nullptr) {
             const ThermalScene& th = *thermal;
             l.infrared = 1;
-            l.ir = {static_cast<float>(th.sky_drop_k), static_cast<float>(th.extinction_per_m),
-                    0.0F, 0.0F};
+            l.ir = {static_cast<float>(th.air_k - th.sky_k),
+                    static_cast<float>(th.extinction_per_m), 0.0F, 0.0F};
             for (std::size_t c = 0; c < kThermalClasses; ++c) {
-                l.ir_base[c / 4][c % 4] = th.base_k[c];
+                l.ir_shade[c / 4][c % 4] = th.shade_k[c];
                 l.ir_sun[c / 4][c % 4] = th.sun_k[c];
+                l.ir_per_albedo[c / 4][c % 4] = th.per_albedo_k[c];
+                l.ir_albedo[c / 4][c % 4] = th.albedo[c];
             }
             // The sensor's setting: the config's, else the scene's (D-061).
             const double grey =
@@ -2388,8 +2391,12 @@ void Renderer::set_sky(const SkyBodies& sky) {
     impl_->sky = sky;
 }
 
-void Renderer::set_air_temperature(double celsius) {
-    impl_->air_temperature_c = celsius;
+void Renderer::set_surface_weather(const EnvironmentState& e) {
+    ThermalWeather& w = impl_->surface_weather;
+    w.air_mean_c = e.air_temperature_c;
+    w.air_range_k = e.air_temperature_range_k;
+    w.relative_humidity_pct = e.relative_humidity_pct;
+    w.wind_mps = e.surface_wind_mps;
 }
 
 void Renderer::set_visibility(double visibility_m) {

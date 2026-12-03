@@ -778,7 +778,9 @@ TEST(Infrared, ColdSkyWarmGroundAndBlackHotInverts) {
     auto r = make_offscreen({{kW, kH}, {kW, kH}});
     FOVEA_NEED_VULKAN(r);
     r->set_sky(at_utc(6, 21, 19.0));  // early afternoon at KHSV
-    r->set_air_temperature(25.0);
+    EnvironmentState air;
+    air.air_temperature_c = 25.0;
+    r->set_surface_weather(air);
     // Level: the top half sky, the bottom half the grid's ground.
     SceneView white = view_towards(0.0, 0.0, kW, kH, 30.0, 20.0);
     white.infrared = true;

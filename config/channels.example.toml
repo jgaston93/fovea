@@ -20,7 +20,10 @@ date = 2026-03-20               # UTC
 time = 15:30:00                 # UTC; 10:30 at Huntsville in March (CDT)
 time_runs = true                # false: the time stays as set
 visibility_m = 50000            # drawn from milestone 6 step 3
-air_temperature_c = 15.0        # the day's mean at the ground: infrared channels' (D-061)
+air_temperature_c = 15.0        # the day's mean at 2 m: infrared channels' (D-061, D-062)
+air_temperature_range_k = 12.0  # the day's high less its low
+relative_humidity_pct = 60.0    # the day's mean
+surface_wind_mps = 2.0          # at 2 m; FAO-56's estimate where none is known
 
 # Weather layers (milestone 6 step 6), up to six: heights above mean sea
 # level, made ellipsoidal with [host]'s geoid_height_m. Fog, rain and snow

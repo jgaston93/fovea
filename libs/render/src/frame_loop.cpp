@@ -97,7 +97,7 @@ const FrameRecord& FrameLoop::step() {
     }
     renderer_.set_sky(sky_bodies(julian_date_at(scene.environment, shown)));
     renderer_.set_visibility(scene.environment.visibility_m);
-    renderer_.set_air_temperature(scene.environment.air_temperature_c);
+    renderer_.set_surface_weather(scene.environment);
     renderer_.set_weather(scene.environment.layers.span());
     if (options_.particles != nullptr) {
         renderer_.set_particles(&options_.particles->latest(), shown);

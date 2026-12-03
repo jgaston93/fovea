@@ -1,6 +1,9 @@
-// Infrared views' temperatures (D-061): the thermal model's day and night.
+// Infrared views' temperatures (D-062): the sourced model against measured
+// surfaces, its forcing and extinction against their sources' numbers.
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include <gtest/gtest.h>
 
@@ -11,76 +14,191 @@
 namespace fovea {
 namespace {
 
-// A summer day at a mid-latitude airfield (34.6 N, 86.8 W: local solar time
-// is UTC less 5.8 hours).
-const DVec3 kEye = geodetic_to_ecef({34.6372, -86.7751, 200.0});
+// The model's sunlit level surface of class c at local clock hour h (its
+// zone utc_offset), driven hour by hour from the day before.
+struct Day {
+    double lat;
+    double lon;
+    double alt;
+    int year;
+    unsigned month;
+    unsigned day;
+    double utc_offset_h;
+    ThermalWeather weather;
+};
 
-ThermalScene at_utc(double hours, double visibility_m = 50000.0) {
-    return thermal_scene(julian_date(2026, 6, 21, hours * 3600.0), kEye, 25.0, visibility_m);
+std::array<double, 25> sunlit_c(const Day& d, ThermalClass c) {
+    ThermalModel model;
+    const DVec3 eye = geodetic_to_ecef({d.lat, d.lon, d.alt});
+    std::array<double, 25> out{};
+    for (int h = 0; h <= 24; ++h) {
+        const double jd = julian_date(d.year, d.month, d.day, 0.0) + (h - d.utc_offset_h) / 24.0;
+        const ThermalScene& s = model.update(jd, eye, d.weather);
+        const auto i = static_cast<std::size_t>(c);
+        out[static_cast<std::size_t>(h)] =
+            s.air_k - 273.15 + static_cast<double>(s.shade_k[i] + s.sun_k[i]);
+    }
+    return out;
 }
 
-float of(const ThermalScene& s, ThermalClass c) {
-    return s.base_k[static_cast<std::size_t>(c)];
-}
-float sun_of(const ThermalScene& s, ThermalClass c) {
-    return s.sun_k[static_cast<std::size_t>(c)];
-}
-
-TEST(Thermal, AfternoonPavementAndSoilAreWarmerThanVegetation) {
-    const ThermalScene s = at_utc(20.0);  // about 2 pm local
-    EXPECT_GT(of(s, ThermalClass::asphalt), of(s, ThermalClass::vegetation) + 5.0F);
-    EXPECT_GT(of(s, ThermalClass::soil), of(s, ThermalClass::vegetation));
-    EXPECT_GT(sun_of(s, ThermalClass::asphalt), 0.0F);  // the sun up: it adds
-}
-
-TEST(Thermal, BeforeDawnPavementHoldsItsHeatAndVegetationIsCoolest) {
-    const ThermalScene s = at_utc(9.0);  // about 3 am local
-    EXPECT_GT(of(s, ThermalClass::asphalt), of(s, ThermalClass::soil));
-    EXPECT_GT(of(s, ThermalClass::soil), of(s, ThermalClass::vegetation));
-    EXPECT_LT(of(s, ThermalClass::vegetation), 0.0F);   // below the air: a clear sky cools it
-    EXPECT_GT(of(s, ThermalClass::asphalt), 0.5F);      // above it: the day's heat still held
-    EXPECT_EQ(sun_of(s, ThermalClass::asphalt), 0.0F);  // no sun to add
-}
-
-TEST(Thermal, WaterStaysNearTheDaysMean) {
-    const ThermalScene day = at_utc(20.0);
-    const ThermalScene night = at_utc(9.0);
-    // Over the air: below it in the afternoon, above it before dawn.
-    EXPECT_LT(of(day, ThermalClass::water), 0.0F);
-    EXPECT_GT(of(night, ThermalClass::water), 0.0F);
-    EXPECT_NEAR(day.air_k + static_cast<double>(of(day, ThermalClass::water)),
-                night.air_k + static_cast<double>(of(night, ThermalClass::water)), 1e-3);
-}
-
-TEST(Thermal, TheAirIsWarmestInTheAfternoon) {
-    EXPECT_GT(at_utc(20.8).air_k, at_utc(10.8).air_k + 8.0);  // 15:00 against 05:00 solar
-    EXPECT_NEAR(at_utc(20.8).air_k, 273.15 + 25.0 + 5.0, 0.2);
-}
-
-TEST(Thermal, HazeShortensItsReachAndWarmsTheSky) {
-    const ThermalScene clear = at_utc(20.0, 50000.0);
-    const ThermalScene hazy = at_utc(20.0, 3000.0);
-    EXPECT_GT(hazy.extinction_per_m, clear.extinction_per_m * 10.0);
-    EXPECT_LT(hazy.sky_drop_k, clear.sky_drop_k);
-    // Still farther than the eye sees: a third of the visible extinction.
-    EXPECT_NEAR(hazy.extinction_per_m, std::log(20.0) / 3000.0 / 3.0, 1e-9);
+// Grass against NOAA's U.S. Climate Reference Network: Manhattan 6 SSW,
+// Kansas (39.10 N, 96.61 W, a prairie site), 25 June 2023, a clear day.
+// Its hourly infrared surface temperature (local standard time, the hour's
+// end), read from NCEI's hourly02 file; the day's air 17.0 to 30.0 C, its
+// humidity 27 to 80% (a mean of 50). No wind in the file: FAO-56's 2 m/s.
+TEST(Thermal, GrassFollowsAMeasuredPrairieDay) {
+    Day d{39.10, -96.61, 324.0, 2023, 6, 25, -6.0, {}};
+    d.weather.air_range_k = 13.0;
+    d.weather.air_mean_c = 30.0 - 13.0 * 0.53625;  // the profile's mean (D-062)
+    d.weather.relative_humidity_pct = 50.0;
+    const auto t = sunlit_c(d, ThermalClass::vegetation);
+    // Measured, hour: 00 15.6, 02 15.3, 04 16.8, 06 16.1, 08 21.3, 10 28.6,
+    // 12 34.5, 14 36.8, 16 34.3, 18 29.6, 20 23.1, 22 16.8.
+    constexpr std::array<std::pair<int, double>, 12> kMeasured = {{{0, 15.6},
+                                                                   {2, 15.3},
+                                                                   {4, 16.8},
+                                                                   {6, 16.1},
+                                                                   {8, 21.3},
+                                                                   {10, 28.6},
+                                                                   {12, 34.5},
+                                                                   {14, 36.8},
+                                                                   {16, 34.3},
+                                                                   {18, 29.6},
+                                                                   {20, 23.1},
+                                                                   {22, 16.8}}};
+    double sum = 0.0;
+    double worst = 0.0;
+    for (const auto& [h, measured] : kMeasured) {
+        const double e = t[static_cast<std::size_t>(h)] - measured;
+        std::printf("grass %02d: model %.1f measured %.1f (%+.1f)\n", h,
+                    t[static_cast<std::size_t>(h)], measured, e);
+        sum += std::abs(e);
+        worst = std::max(worst, std::abs(e));
+    }
+    const double mean = sum / static_cast<double>(kMeasured.size());
+    std::printf("grass: mean error %.1f K, worst %.1f K\n", mean, worst);
+    EXPECT_LT(mean, 3.5);    // D-062 records 2.9
+    EXPECT_LT(worst, 7.0);   // D-062 records 6.3, mid-morning
+    EXPECT_GT(t[14], 34.0);  // warmer than the air by day
+    EXPECT_LT(t[2], 17.0);   // cooler than it by night
 }
 
-// Every land class, out of the sun and in it, inside black to white.
+// Asphalt against Li et al. 2013 (ERL 8 015023, figure 7): impermeable
+// asphalt B1 (albedo 0.09) at Davis, California, 9 July 2012: about 21 C at
+// 05-06 h and 64-65 C at 14-15 h (read off the figure), the air 13 to 35 C.
+// Neither wind nor humidity is given: FAO-56's 2 m/s, and 45%.
+TEST(Thermal, AsphaltFollowsAMeasuredSummerDay) {
+    Day d{38.54, -121.74, 16.0, 2012, 7, 9, -7.0, {}};
+    d.weather.air_range_k = 22.0;
+    d.weather.air_mean_c = 35.0 - 22.0 * 0.53625;
+    d.weather.relative_humidity_pct = 45.0;
+    const auto t = sunlit_c(d, ThermalClass::asphalt);
+    const auto* const hottest = std::max_element(t.begin(), t.end());
+    const auto* const coolest = std::min_element(t.begin(), t.end());
+    const auto hot_h = std::distance(t.begin(), hottest);
+    std::printf(
+        "asphalt: hottest %.1f at %02ld (measured 64.5 at 14-15), coolest %.1f (measured 21)\n",
+        *hottest, static_cast<long>(hot_h), *coolest);
+    EXPECT_GE(hot_h, 13);
+    EXPECT_LE(hot_h, 16);
+    // The model runs cool: D-062 records 7 K at the peak and 4 K at dawn.
+    EXPECT_NEAR(*hottest, 64.5, 8.0);
+    EXPECT_NEAR(*coolest, 21.0, 5.0);
+    EXPECT_GT(*hottest, 35.0 + 15.0);  // far over the air in the sun
+}
+
+// Pavement holds the day's heat into the night; grass is the coolest.
+TEST(Thermal, BeforeDawnPavementIsWarmestAndGrassCoolest) {
+    ThermalModel model;
+    ThermalWeather w;
+    w.air_mean_c = 25.0;
+    const DVec3 eye = geodetic_to_ecef({34.6372, -86.7751, 200.0});
+    const ThermalScene& s = model.update(julian_date(2026, 6, 21, 9.0 * 3600.0), eye, w);  // ~3 am
+    const auto at = [&](ThermalClass c) { return s.shade_k[static_cast<std::size_t>(c)]; };
+    EXPECT_GT(at(ThermalClass::asphalt), at(ThermalClass::vegetation) + 1.0F);
+    EXPECT_GT(at(ThermalClass::concrete), at(ThermalClass::vegetation));
+    EXPECT_LT(at(ThermalClass::vegetation), 0.0F);  // under the air: a clear sky
+    EXPECT_EQ(s.sun_height, 0.0);
+}
+
+// A paler surface is cooler in the sun.
+TEST(Thermal, PalerIsCoolerInTheSun) {
+    ThermalModel model;
+    const DVec3 eye = geodetic_to_ecef({34.6372, -86.7751, 200.0});
+    const ThermalScene& s =
+        model.update(julian_date(2026, 6, 21, 19.0 * 3600.0), eye, ThermalWeather{});  // ~2 pm
+    for (const ThermalClass c : {ThermalClass::asphalt, ThermalClass::concrete, ThermalClass::soil,
+                                 ThermalClass::building}) {
+        EXPECT_LT(s.per_albedo_k[static_cast<std::size_t>(c)], -5.0F) << static_cast<int>(c);
+    }
+}
+
+// Advanced an hour as time runs, or made afresh there: the same (the three
+// days' start forgotten, the steps the same).
+TEST(Thermal, RunningOnMatchesStartingAfresh) {
+    const DVec3 eye = geodetic_to_ecef({34.6372, -86.7751, 200.0});
+    const double jd0 = julian_date(2026, 6, 21, 18.0 * 3600.0);
+    ThermalModel running;
+    for (int m = 0; m <= 60; m += 5) {
+        (void)running.update(jd0 + m / 1440.0, eye, ThermalWeather{});
+    }
+    ThermalModel fresh;
+    const ThermalScene& a = running.update(jd0 + 1.0 / 24.0, eye, ThermalWeather{});
+    const ThermalScene& b = fresh.update(jd0 + 1.0 / 24.0, eye, ThermalWeather{});
+    for (std::size_t c = 0; c < kThermalClasses; ++c) {
+        EXPECT_NEAR(a.shade_k[c], b.shade_k[c], 0.3F) << c;
+        EXPECT_NEAR(a.sun_k[c], b.sun_k[c], 0.3F) << c;
+    }
+}
+
+// The clear sky's sun against the measured: USCRN Manhattan 25 June 2023,
+// 12-13 h local standard time, 911 W/m2. FAO-56's clear-sky model is an
+// upper bound (any haze or cloud lowers it): within 15% over.
+TEST(Thermal, TheClearSkySunIsNearTheMeasured) {
+    ThermalWeather w;
+    w.air_mean_c = 30.0 - 13.0 * 0.53625;
+    w.air_range_k = 13.0;
+    w.relative_humidity_pct = 50.0;
+    const ThermalForcing f =
+        thermal_forcing(julian_date(2023, 6, 25, 18.5 * 3600.0), 39.10, -96.61, 324.0, w);
+    const double total = f.direct_wm2 + f.diffuse_wm2;
+    std::printf("clear-sky sun %.0f W/m2 (measured 911)\n", total);
+    EXPECT_GT(total, 911.0);
+    EXPECT_LT(total, 911.0 * 1.15);
+}
+
+// The extinction: haze's from Shettle and Fenn, fog's from Williams, the
+// continuum's from Roberts, Selby and Biberman (D-062).
+TEST(Thermal, ExtinctionFollowsItsSources) {
+    ThermalWeather w;
+    w.visibility_m = 23000.0;
+    const double dry = infrared_extinction_per_m(w, 296.0, 0.0, 101.3);
+    EXPECT_NEAR(dry, 1.299e-2 / 1.632e-1 * std::log(20.0) / 23000.0, 1e-12);
+    w.visibility_m = 450.0;
+    EXPECT_NEAR(infrared_extinction_per_m(w, 296.0, 0.0, 101.3), 2.7e-3, 1e-9);
+    w.visibility_m = 130.0;
+    EXPECT_NEAR(infrared_extinction_per_m(w, 296.0, 0.0, 101.3), 33e-3, 1e-6);
+    // 20 torr of water vapour at 296 K: about 0.32 per km from the continuum.
+    w.visibility_m = 1e7;
+    const double continuum = infrared_extinction_per_m(w, 296.0, 20.0 / 760.0 * 101.325, 101.3) -
+                             infrared_extinction_per_m(w, 296.0, 0.0, 101.3);
+    EXPECT_NEAR(continuum * 1000.0, 0.32, 0.02);
+}
+
+// Every land class inside the automatic setting, in shade and in the sun.
 TEST(Thermal, TheAutomaticSettingSpansTheLand) {
+    const DVec3 eye = geodetic_to_ecef({34.6372, -86.7751, 200.0});
     for (const double h : {9.0, 14.0, 20.0, 1.0}) {
-        const ThermalScene s = at_utc(h);
-        EXPECT_GE(s.span_k, 3.0);
+        ThermalModel model;
+        const ThermalScene& s = model.update(julian_date(2026, 6, 21, h * 3600.0), eye, {});
         const double lo = s.level_k - 0.5 * s.span_k;
         const double hi = s.level_k + 0.5 * s.span_k;
         for (const ThermalClass c :
              {ThermalClass::vegetation, ThermalClass::soil, ThermalClass::asphalt,
               ThermalClass::concrete, ThermalClass::building}) {
-            const auto base = static_cast<double>(of(s, c));
-            EXPECT_GE(base, lo) << "class " << static_cast<int>(c) << " at " << h;
-            EXPECT_LE(base, hi) << "class " << static_cast<int>(c) << " at " << h;
-            // In the sun now, as squarely as level ground takes it.
-            EXPECT_LE(base + 0.6 * static_cast<double>(sun_of(s, c)) * s.sun_height, hi + 1e-6);
+            const auto i = static_cast<std::size_t>(c);
+            EXPECT_GE(static_cast<double>(s.shade_k[i]), lo) << static_cast<int>(c) << " at " << h;
+            EXPECT_LE(static_cast<double>(s.shade_k[i] + s.sun_k[i]), hi + 1e-6);
         }
     }
 }

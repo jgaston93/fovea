@@ -250,7 +250,7 @@ Its extinction coefficient at x from its centre is `extinction` / ((2π)^1.5 √
 - **Entities:** drawing entities other than the eyepoint, attached entities and articulated parts (milestone 9, #20). Line of sight and other terrain queries over CIGI (milestone 9).
 - **Weather:** drawing cloud layers (#73), and regional weather.
 - **Airport lights:** they are always on, at one brightness. A host can't switch them or set their intensity step yet, and approach lighting systems aren't drawn.
-- **Infrared views:** a channel can be an infrared camera's (`mode = "infrared"`, D-061), set up in the config alone: a host can't point it, set its field of view or its sensor (View Control, View Definition, Sensor Control) yet (`docs/milestone-sensors.md`, step 2), and Atmosphere Control's air temperature isn't used (the config's `[environment] air_temperature_c` is).
+- **Infrared views:** a channel can be an infrared camera's (`mode = "infrared"`, D-061), set up in the config alone: a host can't point it, set its field of view or its sensor (View Control, View Definition, Sensor Control) yet (`docs/milestone-sensors.md`, step 2), and Atmosphere Control's air temperature, humidity and wind aren't used (the config's `[environment]` `air_temperature_c`, `air_temperature_range_k`, `relative_humidity_pct` and `surface_wind_mps` are; D-062).
 - **Other packets:** view and sensor control, component control and the remaining packets, which are skipped.
 - **Recording:** recording and replaying CIGI traffic (#29).
 - **Control plane:** a control and stats channel separate from CIGI (milestone 12).
