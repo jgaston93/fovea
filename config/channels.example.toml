@@ -20,6 +20,7 @@ date = 2026-03-20               # UTC
 time = 15:30:00                 # UTC; 10:30 at Huntsville in March (CDT)
 time_runs = true                # false: the time stays as set
 visibility_m = 50000            # drawn from milestone 6 step 3
+air_temperature_c = 15.0        # the day's mean at the ground: infrared channels' (D-061)
 
 # Weather layers (milestone 6 step 6), up to six: heights above mean sea
 # level, made ellipsoidal with [host]'s geoid_height_m. Fog, rain and snow
@@ -82,7 +83,7 @@ frustum = { left = -30.0, right = 30.0, top = 17.0, bottom = -17.0 }
 # in grey: mode = "infrared", and optionally its sensor's look. level_k and
 # span_k (kelvin; the middle grey and black to white) default to the scene's
 # own range, as a camera's automatic gain; noise_k is the noise's standard
-# deviation, blur_px the optics' blur (render pixels). [environment]'s
+# deviation, blur_px the optics' blur (render pixels, up to 1.5). [environment]'s
 # air_temperature_c (the day's mean) sets the air the model starts from.
 #
 # [[channel]]

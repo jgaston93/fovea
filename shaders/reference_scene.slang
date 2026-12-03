@@ -50,6 +50,8 @@ struct ScenePush {
 [[vk::push_constant]] ConstantBuffer<ScenePush> scene;
 
 static const float3 kGround = float3(0.16, 0.18, 0.12);  // albedos, lit
+// Infrared (D-061): the grid's ground as bare soil (tan: not grey, not green).
+static const float3 kIrBareSoil = float3(0.30, 0.22, 0.15);
 static const float3 kGridLine = float3(0.85, 0.85, 0.80);
 static const float3 kHorizonLine = float3(1.00, 0.85, 0.50);
 
@@ -162,7 +164,7 @@ ScenePixel fs_scene(Fullscreen i) {
         ScenePixel ir;
         if (ray.z > 0.0 && scene.grid != 0) {
             const float sunlit = saturate(-lighting.sun_local.z) * lighting.sun_up;
-            ir.colour = ir_pixel(ir_through(ir_ground(kGround, sunlit), t), 1.0);
+            ir.colour = ir_pixel(ir_through(ir_ground(kIrBareSoil, sunlit), t), 1.0);
             ir.depth = saturate(length(p.xyz / p.w) / t);
         } else {
             ir.colour = ir_pixel(ir_sky(-ray.z), 1.0);
@@ -276,10 +278,9 @@ float3 dither_8bit(float3 c, float2 pixel) {
     return c + n * (1.0 / 255.0);
 }
 
-[shader("fragment")]
 // An infrared camera's picture (D-061): the scene's temperatures blurred by
-// its optics (a Gaussian, nine taps), its noise added, then gain and level
-// to grey, white or black hot.
+// its optics (a Gaussian, nine taps: sigma up to 1.5 px), its noise added,
+// then gain and level to grey, white or black hot.
 float infrared_grey(float2 uv, float2 pixel) {
     uint w = 0;
     uint h = 0;
@@ -304,6 +305,7 @@ float infrared_grey(float2 uv, float2 pixel) {
     return saturate((t - tonemap.level) / tonemap.span + 0.5);
 }
 
+[shader("fragment")]
 float4 fs_tonemap(Fullscreen i) : SV_Target {
     const float2 uv = i.ndc * 0.5 + 0.5;
     if (tonemap.infrared != 0) {

@@ -66,12 +66,29 @@ TEST(Thermal, HazeShortensItsReachAndWarmsTheSky) {
     EXPECT_NEAR(hazy.extinction_per_m, std::log(20.0) / 3000.0 / 3.0, 1e-9);
 }
 
+// Every land class, out of the sun and in it, inside black to white.
 TEST(Thermal, TheAutomaticSettingSpansTheLand) {
     for (const double h : {9.0, 14.0, 20.0, 1.0}) {
         const ThermalScene s = at_utc(h);
         EXPECT_GE(s.span_k, 3.0);
-        EXPECT_GT(s.level_k + 0.5 * s.span_k, static_cast<double>(of(s, ThermalClass::vegetation)));
-        EXPECT_LT(s.level_k - 0.5 * s.span_k, static_cast<double>(of(s, ThermalClass::asphalt)));
+        const double lo = s.level_k - 0.5 * s.span_k;
+        const double hi = s.level_k + 0.5 * s.span_k;
+        for (const ThermalClass c :
+             {ThermalClass::vegetation, ThermalClass::soil, ThermalClass::asphalt,
+              ThermalClass::concrete, ThermalClass::building}) {
+            const auto base = static_cast<double>(of(s, c));
+            EXPECT_GE(base, lo) << "class " << static_cast<int>(c) << " at " << h;
+            EXPECT_LE(base, hi) << "class " << static_cast<int>(c) << " at " << h;
+            // In the sun now, as squarely as level ground takes it.
+            EXPECT_LE(base + 0.6 * static_cast<double>(sun_of(s, c)) * s.sun_height, hi + 1e-6);
+        }
+    }
+}
+
+TEST(Thermal, TheSunAloneIsWhereTheSkyPutsIt) {
+    for (const double h : {0.0, 6.5, 13.0, 19.25}) {
+        const double jd = julian_date(2026, 6, 21, h * 3600.0);
+        EXPECT_LT(glm::length(sun_towards(jd) - sky_bodies(jd).sun), 1e-12);
     }
 }
 

@@ -63,7 +63,7 @@ struct SensorConfig {
     double level_k = std::numeric_limits<double>::quiet_NaN();  // the middle grey's temperature
     double span_k = std::numeric_limits<double>::quiet_NaN();   // black to white
     double noise_k = 0.08;  // the noise's standard deviation, each pixel each frame
-    double blur_px = 0.6;   // the optics' blur, a Gaussian's sigma in render pixels
+    double blur_px = 0.6;   // the optics' blur, a Gaussian's sigma in render pixels, up to 1.5
 };
 
 // What a channel shows (D-061): visible light, or an infrared camera's image.

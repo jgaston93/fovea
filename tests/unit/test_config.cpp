@@ -678,7 +678,6 @@ TEST(Config, EntityModels) {
     EXPECT_EQ(f.config->entity_models[0].file, dir / "models/heli.glb");
 }
 
-// D-057: an observer channel, its defaults and checks.
 // Infrared channels (D-061): the mode, the sensor's look, the air's temperature.
 TEST(Config, InfraredChannels) {
     const auto d = parse(kMinimal);
@@ -713,7 +712,7 @@ TEST(Config, InfraredChannels) {
                                         "monitor = 1\nsensor = { polarity = \"black_hot\" }\n")),
                      5, "infrared channel's");
     for (const char* bad : {"polarity = \"green_hot\"", "span_k = 0.1", "level_k = 500.0",
-                            "noise_k = -1.0", "blur_px = 9.0", "gain = 2.0"}) {
+                            "noise_k = -1.0", "blur_px = 2.0", "gain = 2.0"}) {
         const auto e =
             parse(minimal_with("monitor = 1\n", "monitor = 1\nmode = \"infrared\"\nsensor = { " +
                                                     std::string(bad) + " }\n"));
@@ -722,6 +721,7 @@ TEST(Config, InfraredChannels) {
     EXPECT_FALSE(parse("[environment]\nair_temperature_c = 80\n" + kMinimal).ok());
 }
 
+// D-057: an observer channel, its defaults and checks.
 TEST(Config, ObserverChannels) {
     const auto r = parse(kMinimal +
                          "observer = { mode = \"tether\", distance_m = 80, "

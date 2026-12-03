@@ -56,6 +56,10 @@ inline constexpr int kLastSkyYear = 2050;
 // 2050 (the Almanac's sun, and a fixed Delta T).
 SkyBodies sky_bodies(double julian_date_utc) noexcept;
 
+// The sun alone, as sky_bodies places it: towards it from the Earth's
+// centre, unit, ECEF (without the moon's series: D-061 asks for it often).
+DVec3 sun_towards(double julian_date_utc) noexcept;
+
 // How much of a body's disc, of the given radius, is above the level
 // horizon of a place whose vertical is `up` (unit vectors): 0 below, 1
 // above, in proportion to its centre's height across the disc between.

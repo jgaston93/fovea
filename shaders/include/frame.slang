@@ -82,8 +82,8 @@ static const float3 kAirglow = float3(0.55, 0.65, 0.6) * (2e-5 / kPi);
 
 // Infrared views (D-061). The scene pass writes each pixel's apparent
 // temperature over the air's, in kelvin, plus kIrOffset: the HDR target's
-// half floats are then fine (0.03 K at 64), and nothing in the resolve meets
-// a negative. The tone-map pass turns it into the sensor's grey.
+// half floats then step 0.03 K below the air's temperature and 0.06 K above
+// it, under the sensor's noise, and nothing in the resolve meets a negative. The tone-map pass turns it into the sensor's grey.
 static const float kIrOffset = 64.0;
 // The surface classes (thermal.hpp's ThermalClass).
 static const uint kIrVegetation = 0;

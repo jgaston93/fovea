@@ -38,7 +38,7 @@ constexpr int kHistorySteps = 48;  // the sun's last day, every half hour
 constexpr double kStepH = 0.5;
 
 double sun_height(double julian_date, const DVec3& up) noexcept {
-    return std::max(glm::dot(sky_bodies(julian_date).sun, up), 0.0);
+    return std::max(glm::dot(sun_towards(julian_date), up), 0.0);
 }
 
 }  // namespace
@@ -62,6 +62,7 @@ ThermalScene thermal_scene(double julian_date_utc, const DVec3& eye_ecef, double
         kAirSwingK * std::cos(2.0 * std::numbers::pi * (solar_h - kAirWarmestH) / 24.0);
     s.air_k = mean_k + swing;
     const double sun_now = height[0];
+    s.sun_height = sun_now;
     for (std::size_t c = 0; c < kClasses.size(); ++c) {
         const ClassModel& m = kClasses[c];
         if (static_cast<ThermalClass>(c) == ThermalClass::water) {

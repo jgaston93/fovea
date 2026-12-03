@@ -397,8 +397,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL on_validation(VkDebugUtilsMessageSeverityFlagBits
 // shaders/resolve.slang's push constants.
 struct ResolvePush {
     std::uint32_t samples = 0;
+    std::uint32_t plain = 0;  // an infrared view's temperatures: averaged plainly (D-061)
 };
-static_assert(sizeof(ResolvePush) == 4);
+static_assert(sizeof(ResolvePush) == 8);
 
 // The linear HDR image a view renders into before tone mapping.
 struct HdrTarget {
@@ -1782,6 +1783,7 @@ void Renderer::Impl::record_scene(VkCommandBuffer cmd, std::size_t slot, std::si
                                 &t.resolve_set, 0, nullptr);
         ResolvePush rp;
         rp.samples = static_cast<std::uint32_t>(samples);
+        rp.plain = view.infrared ? 1U : 0U;
         vkCmdPushConstants(cmd, resolve_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(rp), &rp);
         draw_fullscreen(cmd, t.view, t.extent, t.depth_view);
     }

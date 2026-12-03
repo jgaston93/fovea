@@ -29,6 +29,7 @@ struct ThermalScene {
     // (`base`), and what full sun on a black surface facing it adds (`sun`).
     std::array<float, kThermalClasses> base_k{};
     std::array<float, kThermalClasses> sun_k{};
+    double sun_height = 0.0;        // the sine of the sun's elevation now (0 below the horizon)
     double sky_drop_k = 30.0;       // the sky overhead below the air (clear sky is cold)
     double extinction_per_m = 0.0;  // through the air: the infrared's, from the visibility
     // The sensor's automatic setting, over the air's temperature: the

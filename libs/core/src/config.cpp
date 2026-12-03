@@ -758,7 +758,7 @@ void parse_channel(Parser& p, const toml::table& t, const std::string& path, Cha
             in_range("level_k", 150.0, 400.0, false, out.sensor.level_k);
             in_range("span_k", 0.5, 200.0, false, out.sensor.span_k);
             in_range("noise_k", 0.0, 10.0, false, out.sensor.noise_k);
-            in_range("blur_px", 0.0, 8.0, false, out.sensor.blur_px);
+            in_range("blur_px", 0.0, 1.5, false, out.sensor.blur_px);
         }
     }
 

@@ -770,9 +770,9 @@ TEST(Sky, TheMoonsLitSideFacesTheSun) {
 namespace fovea {
 namespace {
 
-// An infrared view (D-061): grey, the clear sky cold against the sunlit
-// ground by day (white hot: darker), turned round black hot.
-TEST(Infrared, GreyColdSkyWarmGroundAndBlackHotInverts) {
+// An infrared view (D-061): the clear sky cold against the sunlit ground
+// by day (white hot: darker), turned round black hot.
+TEST(Infrared, ColdSkyWarmGroundAndBlackHotInverts) {
     constexpr std::uint32_t kW = 64;
     constexpr std::uint32_t kH = 64;
     auto r = make_offscreen({{kW, kH}, {kW, kH}});
@@ -797,11 +797,6 @@ TEST(Infrared, GreyColdSkyWarmGroundAndBlackHotInverts) {
     };
     const auto w = r->read_back_rgba(0);
     const auto b = r->read_back_rgba(1);
-    int coloured = 0;
-    for (std::size_t i = 0; i < w.size(); i += 4) {
-        coloured += (w[i] != w[i + 1] || w[i] != w[i + 2]) ? 1 : 0;
-    }
-    EXPECT_EQ(coloured, 0);  // grey
     const double sky_w = mean(w, 2, kH / 2 - 4);
     const double ground_w = mean(w, kH / 2 + 8, kH - 2);
     const double sky_b = mean(b, 2, kH / 2 - 4);

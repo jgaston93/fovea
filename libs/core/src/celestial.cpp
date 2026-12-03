@@ -133,6 +133,17 @@ constexpr std::array<LatTerm, 60> kLat{{
 
 }  // namespace
 
+DVec3 sun_towards(double julian_date_utc) noexcept {
+    // As sky_bodies' (the Almanac's low-precision sun, GMST).
+    const double n = julian_date_utc - kJ2000;
+    const double l_sun = 280.460 + 0.9856474 * n;
+    const double g = 357.528 + 0.9856003 * n;
+    const double lambda_sun = l_sun + 1.915 * sin_deg(g) + 0.020 * sin_deg(2.0 * g);
+    const double obliquity = 23.439 - 0.0000004 * n;
+    const double gmst_deg = 15.0 * (18.697374558 + 24.06570982441908 * n);
+    return ecliptic_to_ecef(lambda_sun, 0.0, obliquity, gmst_deg);
+}
+
 SkyBodies sky_bodies(double julian_date_utc) noexcept {
     // The sun (Astronomical Almanac, section C, low-precision formulas):
     // its apparent ecliptic longitude, latitude taken as 0, and distance.
