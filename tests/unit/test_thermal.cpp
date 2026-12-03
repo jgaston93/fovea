@@ -95,18 +95,24 @@ TEST(Thermal, AsphaltFollowsAMeasuredSummerDay) {
     d.weather.air_mean_c = 35.0 - 22.0 * 0.53625;
     d.weather.relative_humidity_pct = 45.0;
     const auto t = sunlit_c(d, ThermalClass::asphalt);
-    const auto* const hottest = std::max_element(t.begin(), t.end());
-    const auto* const coolest = std::min_element(t.begin(), t.end());
-    const auto hot_h = std::distance(t.begin(), hottest);
+    // By index (MSVC's array iterators aren't pointers).
+    std::size_t hot_h = 0;
+    std::size_t cool_h = 0;
+    for (std::size_t h = 1; h < t.size(); ++h) {
+        hot_h = t[h] > t[hot_h] ? h : hot_h;
+        cool_h = t[h] < t[cool_h] ? h : cool_h;
+    }
+    const double hottest = t[hot_h];
+    const double coolest = t[cool_h];
     std::printf(
-        "asphalt: hottest %.1f at %02ld (measured 64.5 at 14-15), coolest %.1f (measured 21)\n",
-        *hottest, static_cast<long>(hot_h), *coolest);
-    EXPECT_GE(hot_h, 13);
-    EXPECT_LE(hot_h, 16);
+        "asphalt: hottest %.1f at %02zu (measured 64.5 at 14-15), coolest %.1f (measured 21)\n",
+        hottest, hot_h, coolest);
+    EXPECT_GE(hot_h, 13U);
+    EXPECT_LE(hot_h, 16U);
     // The model runs cool: D-062 records by how much.
-    EXPECT_NEAR(*hottest, 64.5, 8.0);
-    EXPECT_NEAR(*coolest, 21.0, 5.0);
-    EXPECT_GT(*hottest, 35.0 + 15.0);  // far over the air in the sun
+    EXPECT_NEAR(hottest, 64.5, 8.0);
+    EXPECT_NEAR(coolest, 21.0, 5.0);
+    EXPECT_GT(hottest, 35.0 + 15.0);  // far over the air in the sun
 }
 
 // Pavement holds the day's heat into the night; grass is the coolest.
