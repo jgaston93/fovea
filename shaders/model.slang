@@ -110,6 +110,15 @@ float4 fs_model(ModelVertex i, bool front: SV_IsFrontFace) : SV_Target {
     const float4 air = aerial_perspective(i.position.xy, length(i.rel) * 0.001);
     // In the shadows of whatever is between it and the light (step 5).
     const float2 shade = shadowed(shadow_lit(shadow_maps, shadow_sampler, i.rel, n, ddx(i.rel), ddy(i.rel)));
+    if (lighting.infrared != 0) {
+        // Infrared (D-061): a building's, the sun's share where it falls;
+        // lit windows a little warm.
+        const float sunlit = saturate(dot(n, lighting.sun)) * shade.x * lighting.sun_up;
+        const float absorbs = clamp(1.0 - dot(colour.rgb, float3(0.2126, 0.7152, 0.0722)), 0.1, 0.95);
+        const float warm = any(m.emissive > 0.0) ? 2.0 : 0.0;
+        return ir_pixel(ir_through(ir_surface(kIrBuilding, sunlit, absorbs) + warm, length(i.rel)),
+                        coverage);
+    }
     // Under rain or snow, their overcast's light alone (step 6).
     const float kind = precipitation_over(i.rel);
     float3 lit = colour.rgb * irradiance_at(kind, n, s, shade) * kInvPi;

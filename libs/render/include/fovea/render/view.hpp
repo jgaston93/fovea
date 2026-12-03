@@ -34,11 +34,13 @@ struct Projection {
     double near_m = 0.1;
 };
 
-enum class RenderMode : std::uint8_t { visual };
+// What a view renders (D-061): visible light, or an infrared camera's image.
+enum class RenderMode : std::uint8_t { visual, infrared };
 
 // Per-view post-processing after the linear HDR scene (decision 3).
 struct PostChain {
     double exposure_ev = 0.0;
+    SensorConfig sensor;  // infrared (D-061): the camera's look
 };
 
 // What the view renders into.

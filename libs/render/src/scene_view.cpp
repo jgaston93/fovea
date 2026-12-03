@@ -92,6 +92,8 @@ SceneView scene_view(const ViewDesc& view, const ReferenceScene& scene, const Gr
                           static_cast<float>(east - std::round(east / cell) * cell), 0.0F);
     v.grid_spacing_m = static_cast<float>(cell);
     v.exposure = static_cast<float>(std::exp2(scene.exposure_ev));
+    v.infrared = view.mode == RenderMode::infrared;
+    v.sensor = view.post.sensor;
     v.eye_ecef = eye.ecef;
     const DMat4 ecef_to_eye(glm::transpose(glm::mat3_cast(eye.to_ecef)));
     v.ecef_to_clip =

@@ -1,3 +1,4 @@
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -675,6 +676,49 @@ TEST(Config, EntityModels) {
     const auto f = load_display_config(dir / "c.toml");
     ASSERT_TRUE(f.ok()) << f.errors[0].to_string();
     EXPECT_EQ(f.config->entity_models[0].file, dir / "models/heli.glb");
+}
+
+// Infrared channels (D-061): the mode, the sensor's look, the air's temperature.
+TEST(Config, InfraredChannels) {
+    const auto d = parse(kMinimal);
+    ASSERT_TRUE(d.ok());
+    EXPECT_EQ(d.config->channels[0].mode, ChannelMode::visual);
+    EXPECT_EQ(d.config->environment.air_temperature_c, 15.0);
+
+    const auto r = parse("[environment]\nair_temperature_c = -5.5\n" +
+                         minimal_with("monitor = 1\n",
+                                      "monitor = 1\nmode = \"infrared\"\n"
+                                      "sensor = { polarity = \"black_hot\", level_k = 290.0, "
+                                      "span_k = 20.0, noise_k = 0.0, blur_px = 1.5 }\n"));
+    ASSERT_TRUE(r.ok()) << r.errors.at(0).to_string();
+    const ChannelConfig& c = r.config->channels[0];
+    EXPECT_EQ(c.mode, ChannelMode::infrared);
+    EXPECT_EQ(c.sensor.polarity, Polarity::black_hot);
+    EXPECT_EQ(c.sensor.level_k, 290.0);
+    EXPECT_EQ(c.sensor.span_k, 20.0);
+    EXPECT_EQ(c.sensor.noise_k, 0.0);
+    EXPECT_EQ(c.sensor.blur_px, 1.5);
+    EXPECT_EQ(r.config->environment.air_temperature_c, -5.5);
+
+    // Defaults: the scene's level and span.
+    const auto a = parse(minimal_with("monitor = 1\n", "monitor = 1\nmode = \"infrared\"\n"));
+    ASSERT_TRUE(a.ok());
+    EXPECT_TRUE(std::isnan(a.config->channels[0].sensor.level_k));
+    EXPECT_TRUE(std::isnan(a.config->channels[0].sensor.span_k));
+
+    expect_one_error(parse(minimal_with("monitor = 1\n", "monitor = 1\nmode = \"thermal\"\n")), 5,
+                     "mode");
+    expect_one_error(parse(minimal_with("monitor = 1\n",
+                                        "monitor = 1\nsensor = { polarity = \"black_hot\" }\n")),
+                     5, "infrared channel's");
+    for (const char* bad : {"polarity = \"green_hot\"", "span_k = 0.1", "level_k = 500.0",
+                            "noise_k = -1.0", "blur_px = 2.0", "gain = 2.0"}) {
+        const auto e =
+            parse(minimal_with("monitor = 1\n", "monitor = 1\nmode = \"infrared\"\nsensor = { " +
+                                                    std::string(bad) + " }\n"));
+        EXPECT_FALSE(e.ok()) << bad;
+    }
+    EXPECT_FALSE(parse("[environment]\nair_temperature_c = 80\n" + kMinimal).ok());
 }
 
 // D-057: an observer channel, its defaults and checks.

@@ -554,7 +554,8 @@ void parse_weather_layer(Parser& p, const toml::table& t, const std::string& pat
 }
 
 void parse_environment(Parser& p, const toml::table& t, EnvironmentConfig& out) {
-    p.check_keys(t, {"date", "time", "time_runs", "visibility_m", "layer"}, "environment");
+    p.check_keys(t, {"date", "time", "time_runs", "visibility_m", "air_temperature_c", "layer"},
+                 "environment");
     if (const auto* n = t.get("layer")) {
         const toml::array* list = n->as_array();
         if (list == nullptr || !list->is_array_of_tables()) {
@@ -628,6 +629,12 @@ void parse_environment(Parser& p, const toml::table& t, EnvironmentConfig& out) 
         if (auto v = p.number(*n, "environment.visibility_m")) {
             check_range(p, *n, "environment.visibility_m", *v, 0.0, 1e7, true);
             out.visibility_m = *v;
+        }
+    }
+    if (const auto* n = t.get("air_temperature_c")) {
+        if (auto v = p.number(*n, "environment.air_temperature_c")) {
+            check_range(p, *n, "environment.air_temperature_c", *v, -60.0, 60.0, true);
+            out.air_temperature_c = *v;
         }
     }
 }
@@ -711,8 +718,49 @@ void check_view_rotation(Parser& p, const toml::node& node, const std::string& p
 void parse_channel(Parser& p, const toml::table& t, const std::string& path, ChannelConfig& out) {
     p.check_keys(t,
                  {"name", "monitor", "entity", "present_mode", "render_extent", "eye_offset",
-                  "view_rotation", "frustum", "observer"},
+                  "view_rotation", "frustum", "observer", "mode", "sensor"},
                  path);
+    if (const auto* n = t.get("mode")) {
+        if (auto v = p.choice<ChannelMode>(
+                *n, path + ".mode",
+                {{"visual", ChannelMode::visual}, {"infrared", ChannelMode::infrared}})) {
+            out.mode = *v;
+        }
+    }
+    if (const auto* n = t.get("sensor")) {
+        const std::string where = path + ".sensor";
+        const auto* s = n->as_table();
+        if (s == nullptr) {
+            p.error(n->source(),
+                    "'" + where + "' must be a table, like { polarity = \"black_hot\" }");
+        } else if (out.mode != ChannelMode::infrared) {
+            p.error(n->source(),
+                    "'" + where + "' is an infrared channel's: add mode = \"infrared\"");
+        } else {
+            p.check_keys(*s, {"polarity", "level_k", "span_k", "noise_k", "blur_px"}, where);
+            if (const auto* m = s->get("polarity")) {
+                if (auto v = p.choice<Polarity>(
+                        *m, where + ".polarity",
+                        {{"white_hot", Polarity::white_hot}, {"black_hot", Polarity::black_hot}})) {
+                    out.sensor.polarity = *v;
+                }
+            }
+            const auto in_range = [&](const char* key, double lo, double hi, bool open_lo,
+                                      double& value) {
+                if (const auto* m = s->get(key)) {
+                    const std::string name = where + "." + key;
+                    if (auto v = p.number(*m, name)) {
+                        check_range(p, *m, name, *v, lo, hi, open_lo);
+                        value = *v;
+                    }
+                }
+            };
+            in_range("level_k", 150.0, 400.0, false, out.sensor.level_k);
+            in_range("span_k", 0.5, 200.0, false, out.sensor.span_k);
+            in_range("noise_k", 0.0, 10.0, false, out.sensor.noise_k);
+            in_range("blur_px", 0.0, 1.5, false, out.sensor.blur_px);
+        }
+    }
 
     if (const auto* n = p.required(t, "name", path)) {
         if (auto v = p.string(*n, path + ".name")) {

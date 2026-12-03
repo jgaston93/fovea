@@ -24,6 +24,8 @@ ViewDesc view_from_channel(const ChannelConfig& channel, const DisplayConfig& co
     }
     v.render_width = channel.render_width;
     v.render_height = channel.render_height;
+    v.mode = channel.mode == ChannelMode::infrared ? RenderMode::infrared : RenderMode::visual;
+    v.post.sensor = channel.sensor;
     return v;
 }
 

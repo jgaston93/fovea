@@ -50,6 +50,8 @@ struct ScenePush {
 [[vk::push_constant]] ConstantBuffer<ScenePush> scene;
 
 static const float3 kGround = float3(0.16, 0.18, 0.12);  // albedos, lit
+// Infrared (D-061): the grid's ground as bare soil (tan: not grey, not green).
+static const float3 kIrBareSoil = float3(0.30, 0.22, 0.15);
 static const float3 kGridLine = float3(0.85, 0.85, 0.80);
 static const float3 kHorizonLine = float3(1.00, 0.85, 0.50);
 
@@ -157,6 +159,19 @@ ScenePixel fs_scene(Fullscreen i) {
     const float sun_angle = acos(clamp(dot(ray, lighting.sun_local), -1.0, 1.0));
     const float sun_width = max(fwidth(sun_angle), 1e-6);
 
+    if (lighting.infrared != 0) {
+        // Infrared (D-061): the grid's ground as bare soil, else the sky.
+        ScenePixel ir;
+        if (ray.z > 0.0 && scene.grid != 0) {
+            const float sunlit = saturate(-lighting.sun_local.z) * lighting.sun_up;
+            ir.colour = ir_pixel(ir_through(ir_ground(kIrBareSoil, sunlit), t), 1.0);
+            ir.depth = saturate(length(p.xyz / p.w) / t);
+        } else {
+            ir.colour = ir_pixel(ir_sky(-ray.z), 1.0);
+            ir.depth = 0.0;
+        }
+        return ir;
+    }
     const ViewSky s = view_sky[lighting.view];
     // Under rain or snow (step 6): the eye sees their overcast's base above,
     // and the ground plane has only its light.
@@ -210,7 +225,12 @@ ScenePixel fs_scene(Fullscreen i) {
 struct TonemapPush {
     float exposure;     // linear multiplier (2^EV)
     uint encode_srgb;   // 1: the target stores what it gets (UNORM), so encode here
-    float2 unused;
+    uint infrared;      // the sensor's look in place of the tone map (D-061)
+    uint frame;         // its noise's seed
+    float level;        // infrared: the middle grey, kelvin over the air
+    float span;         // black to white, kelvin (negative: black hot)
+    float noise;        // kelvin, standard deviation
+    float blur;         // render pixels, sigma
 };
 [[vk::push_constant]] ConstantBuffer<TonemapPush> tonemap;
 [[vk::binding(0, 0)]] Sampler2D<float4> hdr_scene;
@@ -258,9 +278,47 @@ float3 dither_8bit(float3 c, float2 pixel) {
     return c + n * (1.0 / 255.0);
 }
 
+// An infrared camera's picture (D-061): the scene's temperatures blurred by
+// its optics (a Gaussian, nine taps: sigma up to 1.5 px), its noise added,
+// then gain and level to grey, white or black hot.
+float infrared_grey(float2 uv, float2 pixel) {
+    uint w = 0;
+    uint h = 0;
+    hdr_scene.GetDimensions(w, h);
+    const float2 texel = 1.0 / float2(float(max(w, 1u)), float(max(h, 1u)));
+    float t = 0.0;
+    float weights = 0.0;
+    const float sigma = max(tonemap.blur, 1e-3);
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const float wgt = exp(-float(x * x + y * y) / (2.0 * sigma * sigma));
+            t += wgt * hdr_scene.SampleLevel(uv + float2(float(x), float(y)) * texel, 0.0).r;
+            weights += wgt;
+        }
+    }
+    t = t / weights - kIrOffset;
+    // Noise near enough Gaussian: three uniforms summed (sigma 1 once scaled).
+    const uint2 p = uint2(pixel);
+    const float u = pixel_random(p, tonemap.frame * 3u) + pixel_random(p, tonemap.frame * 3u + 1u) +
+                    pixel_random(p, tonemap.frame * 3u + 2u) - 1.5;
+    t += u * 2.0 * tonemap.noise;
+    return saturate((t - tonemap.level) / tonemap.span + 0.5);
+}
+
 [shader("fragment")]
 float4 fs_tonemap(Fullscreen i) : SV_Target {
     const float2 uv = i.ndc * 0.5 + 0.5;
+    if (tonemap.infrared != 0) {
+        const float g = infrared_grey(uv, i.position.xy);
+        if (tonemap.encode_srgb == 0) {
+            // An sRGB target encodes what it gets: the grey given as light,
+            // so the display shows the grey.
+            const float lin = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);
+            return float4(lin, lin, lin, 1.0);
+        }
+        const float d = g > 0.0 && g < 1.0 ? dither_8bit(float3(g), i.position.xy).r : g;
+        return float4(saturate(d), saturate(d), saturate(d), 1.0);
+    }
     // Finite: past 65504 the HDR target holds infinity (single-sampled, no
     // resolve clamps it), and infinity over infinity is a NaN.
     const float3 hdr = clamp(hdr_scene.Sample(uv).rgb, 0.0, 65504.0);

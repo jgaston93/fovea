@@ -1885,3 +1885,52 @@ TEST(TerrainRender, ModelsOnHillsMatchTheGoldenImage) {
 
 }  // namespace
 }  // namespace fovea
+namespace fovea {
+namespace {
+
+// Infrared over terrain (D-061): the terrain's branch draws (neither black
+// nor white throughout), and an infrared frame, its thermal model computed
+// on the render thread, allocates nothing once set up.
+TEST(TerrainRender, AnInfraredViewDrawsTerrainAndAllocatesNothing) {
+    Spec s;  // one tile's worth, a tan field (bare soil to the thermal model)
+    s.finest = 16;
+    s.texels = 32;
+    s.root_key = tile_at(34.637, -86.775, s.root);
+    s.height = [](double, double) { return 120.0; };
+    s.colour = [](double, double) { return Rgb{170, 130, 95}; };
+    const fs::path dir = write_db("infrared", s);
+    constexpr std::uint32_t kSize = 64;
+    RenderOptionsNoValidation no_validation;  // the layer allocates on the calling thread
+    auto r = make_renderer(kSize, kSize, no_validation.options);
+    if (!r) {
+        GTEST_SKIP() << "no Vulkan 1.3 driver on this machine";
+    }
+    (void)r->load_terrain(open_db(dir), TerrainOptions{});
+    r->set_sky(sky_bodies(julian_date(2026, 6, 21, 19.0 * 3600.0)));
+    r->set_air_temperature(25.0);
+    const GeoBounds b = tile_bounds(s.root_key);
+    SceneView v = view_at({(b.south_deg + b.north_deg) / 2, (b.west_deg + b.east_deg) / 2, 120.0},
+                          120.0, -90.0);
+    v.infrared = true;
+    const std::vector<SceneView> views{v};
+    std::uint64_t allocations = 0;
+    for (int f = 0; f < 60; ++f) {
+        const test::AllocationCounter counter;
+        r->draw_scene_frame(views);
+        allocations += f > 10 ? counter.count() : 0;
+    }
+    EXPECT_EQ(allocations, 0U);
+    const auto px = r->read_back_rgba(0);
+    int mid = 0;
+    for (std::size_t i = 0; i < px.size(); i += 4) {
+        mid += (px[i] > 5 && px[i] < 250) ? 1 : 0;
+        // Grey: the tan field drawn as a temperature, not as its colour.
+        ASSERT_EQ(px[i], px[i + 1]);
+        ASSERT_EQ(px[i], px[i + 2]);
+    }
+    EXPECT_GT(mid, static_cast<int>(kSize * kSize) / 2);
+    EXPECT_GE(r->terrain_stats().drawn, 1U);
+}
+
+}  // namespace
+}  // namespace fovea
