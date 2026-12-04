@@ -867,7 +867,10 @@ TEST(TerrainRender, ASpinningPartIsBlurredAcrossItsTurn) {
         int count = 0;
         double west = 1e9;
         double east = -1e9;
+        double mass = 0.0;  // how much of the pixels is red, summed
     };
+    std::array<double, 3> ground{};
+    std::array<double, 3> blade{};
     const auto red_of = [&](const std::vector<std::uint8_t>& px) {
         Red out;
         for (int y = 0; y < static_cast<int>(kSize); ++y) {
@@ -877,9 +880,16 @@ TEST(TerrainRender, ASpinningPartIsBlurredAcrossItsTurn) {
                     out.west = std::min(out.west, x + 0.5);
                     out.east = std::max(out.east, x + 0.5);
                 }
+                out.mass += std::clamp(mix_of(px, kSize, x, y, ground, blade), 0.0, 1.0);
             }
         }
         return out;
+    };
+    const auto colour = [&](const std::vector<std::uint8_t>& px, glm::dvec2 where) {
+        const std::size_t i =
+            (static_cast<std::size_t>(where.y) * kSize + static_cast<std::size_t>(where.x)) * 4;
+        return std::array<double, 3>{static_cast<double>(px[i]), static_cast<double>(px[i + 1]),
+                                     static_cast<double>(px[i + 2])};
     };
     for (const std::uint32_t msaa : {1U, 4U}) {
         RendererOptions ro;
@@ -909,27 +919,54 @@ TEST(TerrainRender, ASpinningPartIsBlurredAcrossItsTurn) {
         r->set_entity_poses(std::span(&pose, 1));
         settle_models(*r, {v}, 1);
         const auto still = image(0.0);
+        ground = colour(still, glm::dvec2(2.0, 2.0));
+        blade = colour(still, project_ne(4.0, 0.0));
         const Red r0 = red_of(still);
         ASSERT_GT(r0.count, 100) << "no blade drawn (msaa " << msaa << ")";
         Red r1;
         double count = 0.0;
+        double mass = 0.0;
         constexpr int kFrames = 8;
         for (int f = 0; f < kFrames; ++f) {
             const Red one = red_of(image(5400.0));  // a quarter turn a frame
             count += one.count;
+            mass += one.mass;
             r1.west = std::min(r1.west, one.west);
             r1.east = std::max(r1.east, one.east);
         }
         count /= kFrames;
+        mass /= kFrames;
         if (msaa == 1) {
             EXPECT_NEAR(count, r0.count, 0.1 * r0.count) << "coverage kept";
+        } else {
+            // With 4 samples the resolve's weights (D-028) and the tone map
+            // bend a partly covered pixel's colour (here about 1.4 times
+            // the still blade's red, partly covered pixels being most of
+            // the blur's), so loosely: not every copy's on every sample
+            // (the swept arc filled, about 6 times) nor one sample's (a
+            // quarter).
+            EXPECT_GT(mass, 0.6 * r0.mass) << "coverage kept, roughly";
+            EXPECT_LT(mass, 2.0 * r0.mass) << "coverage kept, roughly";
         }
-        // The arc's ends: the outer copies' centres, 90 x (1/2 - 1/64) =
-        // 43.59 degrees either side, the blade's tips 7 m out.
-        const double c = std::cos(glm::radians(43.59375));
-        const double sn = std::sin(glm::radians(43.59375));
-        EXPECT_NEAR(r1.east, project_ne(7.0 * c, 7.0 * sn).x, 3.0) << "msaa " << msaa;
-        EXPECT_NEAR(r1.west, project_ne(7.0 * c, -7.0 * sn).x, 3.0) << "msaa " << msaa;
+        // The arc's ends: the outer copies, 90 x (1/2 - 1/64) = 43.59
+        // degrees either side, their outer corners 7 m out and 0.5 m to
+        // the side. With 1 sample a pixel each pixel is the blade or not:
+        // the corner, within its pixel; with 4 the outer copies colour
+        // only a quarter of a pixel's samples, short of is_red: inside it.
+        const double th = glm::radians(43.59375);
+        const glm::dvec2 east_corner = project_ne(7.0 * std::cos(th) - 0.5 * std::sin(th),
+                                                  7.0 * std::sin(th) + 0.5 * std::cos(th));
+        const glm::dvec2 west_corner = project_ne(7.0 * std::cos(th) - 0.5 * std::sin(th),
+                                                  -7.0 * std::sin(th) - 0.5 * std::cos(th));
+        if (msaa == 1) {
+            EXPECT_NEAR(r1.east, east_corner.x, 1.0);
+            EXPECT_NEAR(r1.west, west_corner.x, 1.0);
+        } else {
+            EXPECT_LT(r1.east, east_corner.x + 1.0);
+            EXPECT_GT(r1.west, west_corner.x - 1.0);
+            const double centre = project_ne(7.0 * std::cos(th), 7.0 * std::sin(th)).x;
+            EXPECT_GT(r1.east, centre - 6.0);  // most of the way there
+        }
         EXPECT_LT(r0.east - r0.west, 0.3 * (r1.east - r1.west));
         // Its tip travelling under a step a frame (1.5 degrees at 7 m is
         // 0.18 m): as it was, pixel for pixel.

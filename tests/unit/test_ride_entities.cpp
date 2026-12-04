@@ -571,8 +571,9 @@ TEST(PartMotion, TurnsAboutThePartsOwnAxesInTheIcdsOrder) {
     EXPECT_TRUE(near(part_motion(rolled, a).shift, -left));
 }
 
-// A spinning part's blur copies (D-065): one per 8 degrees of the turn it
-// makes in a frame, its fastest axis's, at most 16; none below a step.
+// A spinning part's blur copies (D-065): one per 0.25 m its farthest point
+// travels in a frame, at its fastest axis's rate, at most 32; none below a
+// step.
 TEST(PartBlur, CopiesFollowTheTipsTravelInAFrame) {
     Articulation a;
     EXPECT_EQ(blur_copies(a, 1.0 / 60.0, 8.18), 1U);  // still

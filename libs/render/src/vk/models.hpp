@@ -167,7 +167,7 @@ private:
     std::size_t place_entities(std::span<Placed> out) const;
     // One placement's draws into records[n], commands[n] on (n advanced),
     // relative to the eye at `offset`; its parts turned, hidden ones left
-    // out. The caller has checked there's room for all its primitives.
+    // out. The caller has checked there's room for draw_count's draws.
     void add_draws(const Placed& p, const Entry& e, const DVec3& offset, std::uint32_t base,
                    void* records, VkDrawIndexedIndirectCommand* commands, std::uint32_t& n) const;
     // How many draws add_draws makes for a placement: its parts' each times
