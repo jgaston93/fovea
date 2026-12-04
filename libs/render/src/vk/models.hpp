@@ -91,8 +91,9 @@ public:
     void arrived(std::uint32_t m);
 
     // Render thread: where the entities are for the frames drawn from now
-    // on (D-059). No allocation.
-    void set_entity_poses(std::span<const EntityPose> poses);
+    // on (D-059), and the frame's period: a spinning part is blurred across
+    // the turn it makes in it (D-065). No allocation.
+    void set_entity_poses(std::span<const EntityPose> poses, double frame_period_s);
 
     // Draws one view's placements whose models have arrived, inside the
     // rendering pass, lit as the terrain is. No allocation. Returns the placements drawn, and
@@ -130,8 +131,9 @@ private:
         std::uint8_t id = 0;  // the host's Articulated Part ID
         std::uint32_t first_primitive = 0;
         std::uint32_t primitive_count = 0;
-        DVec3 pivot{0.0};  // model frame; its vertices are about it
-        DMat3 axes{1.0};   // its axes in the model frame
+        DVec3 pivot{0.0};       // model frame; its vertices are about it
+        DMat3 axes{1.0};        // its axes in the model frame
+        double radius_m = 0.0;  // its farthest vertex from the pivot (its blur, D-065)
     };
     // Written by the paging thread before the hand-over, read by the render
     // thread after it.
@@ -166,8 +168,13 @@ private:
     // One placement's draws into records[n], commands[n] on (n advanced),
     // relative to the eye at `offset`; its parts turned, hidden ones left
     // out. The caller has checked there's room for all its primitives.
-    static void add_draws(const Placed& p, const Entry& e, const DVec3& offset, std::uint32_t base,
-                          void* records, VkDrawIndexedIndirectCommand* commands, std::uint32_t& n);
+    void add_draws(const Placed& p, const Entry& e, const DVec3& offset, std::uint32_t base,
+                   void* records, VkDrawIndexedIndirectCommand* commands, std::uint32_t& n) const;
+    // How many draws add_draws makes for a placement: its parts' each times
+    // its blur's copies (D-065).
+    std::size_t draw_count(const Placed& p, const Entry& e) const;
+    // A part's articulation in the placement's pose, or null (at rest).
+    static const Articulation* articulation_of(const Placed& p, std::uint8_t id);
     // How far a placement's parts are offset at most (its sphere grows by it).
     static double part_reach(const Placed& p);
 
@@ -184,6 +191,8 @@ private:
     std::vector<Attached> attached_;
     std::array<EntityPose, kMaxEntityModels> poses_{};
     std::size_t pose_count_ = 0;
+    double frame_period_s_ = 1.0 / 60.0;  // a spinning part's blur spans it (D-065)
+    std::uint32_t blur_seed_ = 0;         // its dither, new each frame
     std::uint32_t loaded_ = 0;
 
     // The paging thread's: where the next model's data goes.

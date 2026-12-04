@@ -9,9 +9,12 @@ struct ModelDraw {
     float4 row1;
     float4 row2;
     uint material;
-    uint unused0;  // single uints: a uint3 would align to 16
-    uint unused1;
-    uint unused2;
+    // A spinning part's blur (D-065): this copy's moment of blur_copies
+    // (1: no blur), the frame's dither seed. Single uints: a uint3 would
+    // align to 16.
+    uint blur_copy;
+    uint blur_copies;
+    uint blur_seed;
 };
 
 struct Material {
@@ -55,7 +58,32 @@ struct ModelVertex {
     float2 uv;
     float3 rel;  // the point relative to the eye, ECEF axes, metres
     nointerpolation uint material;
+    nointerpolation uint3 blur;  // copy, copies, seed (D-065)
 };
+
+// A spinning part's blur (D-065): each of a pixel's (or shadow texel's)
+// `samples` samples sees the part at one moment of the frame, the moments
+// spread evenly from an offset random to the pixel and the frame, so the
+// copies (one per moment) average over the samples, and over neighbouring
+// pixels and frames. The samples this copy, `blur.x` of `blur.y`, may write.
+uint blur_mask(uint3 blur, uint2 pixel, uint samples) {
+    if (blur.y <= 1u) {
+        return 0xFFFFFFFFu;
+    }
+    // The offset: interleaved gradient noise, its pattern moved each frame
+    // (the seed), spread more evenly across neighbouring pixels than a
+    // hash's, so the average a pixel's neighbours make is grainless sooner.
+    const float2 p = float2(pixel) + 5.588238 * float(blur.z % 64u);
+    const float u0 = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+    uint mask = 0u;
+    for (uint s = 0u; s < samples; ++s) {
+        const float u = frac(u0 + float(s) / float(samples));
+        if (min(uint(u * float(blur.y)), blur.y - 1u) == blur.x) {
+            mask |= 1u << s;
+        }
+    }
+    return mask;
+}
 
 [shader("vertex")]
 ModelVertex vs_model(VertexIn v, uint instance: SV_VulkanInstanceID) {
@@ -71,11 +99,18 @@ ModelVertex vs_model(VertexIn v, uint instance: SV_VulkanInstanceID) {
     o.normal = n;
     o.uv = v.uv;
     o.material = d.material;
+    o.blur = uint3(d.blur_copy, d.blur_copies, d.blur_seed);
     return o;
 }
 
 [shader("fragment")]
-float4 fs_model(ModelVertex i, bool front: SV_IsFrontFace) : SV_Target {
+float4 fs_model(ModelVertex i, bool front: SV_IsFrontFace, out uint sample_mask: SV_Coverage)
+    : SV_Target {
+    // A blurred part's copy: only its moment's samples (D-065).
+    sample_mask = blur_mask(i.blur, uint2(i.position.xy), max(push.samples, 1u));
+    if (sample_mask == 0u) {
+        discard;
+    }
     const Material m = materials[i.material];
     float4 colour = m.base_colour;
     if (m.image != 0xFFFFFFFFu) {
@@ -143,6 +178,7 @@ struct ShadowVertex {
     float4 position : SV_Position;
     float2 uv;
     nointerpolation uint material;
+    nointerpolation uint3 blur;  // D-065
 };
 
 [shader("vertex")]
@@ -154,12 +190,18 @@ ShadowVertex vs_model_shadow(VertexIn v, uint instance: SV_VulkanInstanceID) {
     o.position = mul(push.ecef_to_clip, float4(rel, 1.0));
     o.uv = v.uv;
     o.material = d.material;
+    o.blur = uint3(d.blur_copy, d.blur_copies, d.blur_seed);
     return o;
 }
 
 // Masked materials cast only what they don't cut away.
 [shader("fragment")]
 void fs_model_shadow(ShadowVertex i) {
+    // A blurred part's copy casts from its moment's texels only (D-065):
+    // the shadow's filter averages them, as the eye does the part.
+    if (blur_mask(i.blur, uint2(i.position.xy), 1u) == 0u) {
+        discard;
+    }
     const Material m = materials[i.material];
     if (m.alpha_mode != 1) {
         return;

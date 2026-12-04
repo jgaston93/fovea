@@ -158,6 +158,17 @@ struct PartMotion {
 };
 PartMotion part_motion(const DMat3& axes, const Articulation& a);
 
+// A spinning part's motion blur (D-065): drawn this many times, at moments
+// spread evenly across the frame's period, each copy writing only the
+// samples whose moment is its own. One copy for each kBlurArcM its
+// farthest point (`radius_m` from its pivot) travels in the period, at the
+// fastest of its yaw, pitch and roll rates, so a blade's successive copies
+// overlap; at most kMaxBlurCopies; one copy (no blur) for a part whose
+// farthest point travels less.
+inline constexpr double kBlurArcM = 0.25;
+inline constexpr std::uint32_t kMaxBlurCopies = 32;
+std::uint32_t blur_copies(const Articulation& a, double frame_period_s, double radius_m);
+
 // The poses of the models' entities that are active in `snapshot`, at `at`
 // (pose_at), into `out` (as many as fit); how many. No allocation.
 std::size_t entity_poses(const SceneSnapshot& snapshot, LocalTime at,

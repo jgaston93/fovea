@@ -20,7 +20,11 @@ namespace {
 struct ModelDraw {
     std::array<std::array<float, 4>, 3> rows{};  // its frame to ECEF axes, relative to the eye
     std::uint32_t material = 0;
-    std::array<std::uint32_t, 3> unused{};
+    // A spinning part's blur (D-065): this copy's moment of blur_copies (1:
+    // no blur), and the frame's dither seed.
+    std::uint32_t blur_copy = 0;
+    std::uint32_t blur_copies = 1;
+    std::uint32_t blur_seed = 0;
 };
 static_assert(sizeof(ModelDraw) == 64, "must match ModelDraw in model.slang");
 
@@ -650,6 +654,7 @@ void ModelGpu::stage_and_record(VkCommandBuffer cmd, VkBuffer staging, std::uint
         part.axes = DMat3(DVec3(mp.axes[0], mp.axes[1], mp.axes[2]),
                           DVec3(mp.axes[3], mp.axes[4], mp.axes[5]),
                           DVec3(mp.axes[6], mp.axes[7], mp.axes[8]));
+        part.radius_m = static_cast<double>(mp.radius_m);
         e.parts.push_back(part);
         e.radius_m = std::max(
             e.radius_m, glm::length(part.pivot - e.centre) + static_cast<double>(mp.radius_m));
@@ -676,9 +681,35 @@ void ModelGpu::arrived(std::uint32_t m) {
     ++loaded_;
 }
 
-void ModelGpu::set_entity_poses(std::span<const EntityPose> poses) {
+void ModelGpu::set_entity_poses(std::span<const EntityPose> poses, double frame_period_s) {
     pose_count_ = std::min(poses.size(), poses_.size());
     std::copy_n(poses.begin(), pose_count_, poses_.begin());
+    frame_period_s_ = frame_period_s;
+    ++blur_seed_;  // a new dither each frame
+}
+
+const Articulation* ModelGpu::articulation_of(const Placed& p, std::uint8_t id) {
+    if (p.pose != nullptr) {
+        for (const Articulation& a : p.pose->parts) {
+            if (a.part == id) {
+                return &a;
+            }
+        }
+    }
+    return nullptr;
+}
+
+std::size_t ModelGpu::draw_count(const Placed& p, const Entry& e) const {
+    std::size_t n = e.parts.empty() ? e.primitives.size() : e.parts.front().first_primitive;
+    for (const Part& part : e.parts) {
+        const Articulation* a = articulation_of(p, part.id);
+        if (a != nullptr && !a->enabled) {
+            continue;
+        }
+        n += std::size_t{part.primitive_count} *
+             (a != nullptr ? blur_copies(*a, frame_period_s_, part.radius_m) : 1U);
+    }
+    return n;
 }
 
 std::size_t ModelGpu::place_entities(std::span<Placed> out) const {
@@ -709,16 +740,19 @@ double ModelGpu::part_reach(const Placed& p) {
 
 void ModelGpu::add_draws(const Placed& p, const Entry& e, const DVec3& offset, std::uint32_t base,
                          void* records_out, VkDrawIndexedIndirectCommand* commands,
-                         std::uint32_t& n) {
+                         std::uint32_t& n) const {
     auto* records = static_cast<ModelDraw*>(records_out);
     const auto draw = [&](const DMat3& rotation, const DVec3& at, std::uint32_t first,
-                          std::uint32_t count) {
+                          std::uint32_t count, std::uint32_t copy, std::uint32_t copies) {
         ModelDraw d;
         for (int r = 0; r < 3; ++r) {
             d.rows[static_cast<std::size_t>(r)] = {
                 static_cast<float>(rotation[0][r]), static_cast<float>(rotation[1][r]),
                 static_cast<float>(rotation[2][r]), static_cast<float>(at[r])};
         }
+        d.blur_copy = copy;
+        d.blur_copies = copies;
+        d.blur_seed = blur_seed_;
         for (std::uint32_t i = first; i < first + count; ++i) {
             const Primitive& prim = e.primitives[i];
             d.material = prim.material;
@@ -729,29 +763,31 @@ void ModelGpu::add_draws(const Placed& p, const Entry& e, const DVec3& offset, s
     };
     const auto rest = static_cast<std::uint32_t>(e.parts.empty() ? e.primitives.size()
                                                                  : e.parts.front().first_primitive);
-    draw(p.rotation, offset, 0, rest);
+    draw(p.rotation, offset, 0, rest, 0, 1);
     for (const Part& part : e.parts) {
-        const Articulation* a = nullptr;
-        if (p.pose != nullptr) {
-            for (const Articulation& candidate : p.pose->parts) {
-                if (candidate.part == part.id) {
-                    a = &candidate;
-                    break;
-                }
-            }
+        const Articulation* a = articulation_of(p, part.id);
+        if (a == nullptr) {
+            draw(p.rotation, offset + p.rotation * part.pivot, part.first_primitive,
+                 part.primitive_count, 0, 1);  // at rest
+            continue;
         }
-        if (a != nullptr && !a->enabled) {
+        if (!a->enabled) {
             continue;  // hidden (Articulated Part Enable)
         }
-        DMat3 turn(1.0);
-        DVec3 shift(0.0);
-        if (a != nullptr) {
-            const PartMotion m = part_motion(part.axes, *a);
-            turn = m.turn;
-            shift = m.shift;
+        // Each copy where the part is at its moment: the frame's period
+        // centred on the pose's time, split evenly (D-065).
+        const std::uint32_t copies = blur_copies(*a, frame_period_s_, part.radius_m);
+        for (std::uint32_t k = 0; k < copies; ++k) {
+            const double dt =
+                copies == 1 ? 0.0
+                            : frame_period_s_ * ((static_cast<double>(k) + 0.5) / copies - 0.5);
+            const Articulation then =
+                articulation_at(*a, a->set_at + std::chrono::duration_cast<LocalTime::duration>(
+                                                    std::chrono::duration<double>(dt)));
+            const PartMotion m = part_motion(part.axes, then);
+            draw(p.rotation * m.turn, offset + p.rotation * (part.pivot + m.shift),
+                 part.first_primitive, part.primitive_count, k, copies);
         }
-        draw(p.rotation * turn, offset + p.rotation * (part.pivot + shift), part.first_primitive,
-             part.primitive_count);
     }
 }
 
@@ -784,7 +820,7 @@ std::uint32_t ModelGpu::record(VkCommandBuffer cmd, std::uint32_t slot, std::uin
                             e.radius_m + part_reach(p))) {
             continue;
         }
-        if (n + e.primitives.size() > kMaxModelDraws) {
+        if (n + draw_count(p, e) > kMaxModelDraws) {
             ++dropped;
             continue;
         }
@@ -854,7 +890,7 @@ void ModelGpu::record_shadow(VkCommandBuffer cmd, std::uint32_t slot, std::uint3
         if (std::abs(c.x) > 1.0 + r * sx || std::abs(c.y) > 1.0 + r * sy || c.z > 1.0 + r * sz) {
             continue;
         }
-        if (n + e.primitives.size() > kMaxModelDraws) {
+        if (n + draw_count(p, e) > kMaxModelDraws) {
             ++dropped;
             continue;
         }

@@ -826,6 +826,118 @@ double mix_of(const std::vector<std::uint8_t>& px, std::uint32_t w, int x, int y
     return along / length;
 }
 
+// D-065: a spinning part blurred across the turn it makes in a frame. A
+// red blade 1 m wide reaching 1 m to 7 m ahead of its node, the entity
+// heading north, spinning a quarter turn a frame (5400 deg/s at 60 Hz):
+// its tip 7 m out travelling 11 m a frame, drawn as the most copies, 32,
+// 2.8 degrees apart, each on its moment's samples. With
+// one sample a pixel each pixel shows the blade at one moment, so the red
+// pixels, averaged over frames (each its own dither), are as many as the
+// still blade's: the blur keeps its coverage (with more samples the resolve
+// weights them, D-028, and the tone map bends them: no plain measure). Its
+// red spread across the arc 43.6 degrees either side of north. A part whose
+// tip travels under a step a frame is drawn as it was, unblurred.
+TEST(TerrainRender, ASpinningPartIsBlurredAcrossItsTurn) {
+    double lat0 = 0.0;
+    double lon0 = 0.0;
+    Spec s = flat_grey(&lat0, &lon0);
+    const fs::path dir = write_db("entity-blur", s);
+    const fs::path file = dir / "entity-blade.glb";
+    {
+        test::GlbSpec g = test::glb_box(0.5F, 0.2F, 3.0F);
+        g.base_colour = {1.0F, 0.0F, 0.0F, 1.0F};
+        g.extras = R"({"fovea_material": 1})";
+        g.scene_nodes = "[0]";
+        g.nodes = R"({"name":"rotor","children":[1]},{"translation":[0,0,4],"mesh":0})";
+        const auto glb = test::make_glb(g);
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(glb.data()),
+                  static_cast<std::streamsize>(glb.size()));
+    }
+    constexpr std::uint32_t kSize = 256;
+    const Geodetic at{lat0, lon0, 122.0};
+    SceneView v = view_at({lat0, lon0, 120.0}, 30.0, -90.0);  // 30 m up: the blade large
+    v.shows_entity_models = true;
+    const DVec3 base = geodetic_to_ecef({lat0, lon0, 120.0});
+    const DMat3 ned = ned_to_ecef(lat0, lon0);
+    const auto project_ne = [&](double north, double east) {
+        return project(v, ecef_to_geodetic(base + ned * DVec3(north, east, -0.1)), kSize, kSize);
+    };
+    struct Red {
+        int count = 0;
+        double west = 1e9;
+        double east = -1e9;
+    };
+    const auto red_of = [&](const std::vector<std::uint8_t>& px) {
+        Red out;
+        for (int y = 0; y < static_cast<int>(kSize); ++y) {
+            for (int x = 0; x < static_cast<int>(kSize); ++x) {
+                if (is_red(px, kSize, x, y)) {
+                    ++out.count;
+                    out.west = std::min(out.west, x + 0.5);
+                    out.east = std::max(out.east, x + 0.5);
+                }
+            }
+        }
+        return out;
+    };
+    for (const std::uint32_t msaa : {1U, 4U}) {
+        RendererOptions ro;
+        ro.msaa = msaa;
+        if (std::getenv("FOVEA_REQUIRE_VALIDATION") != nullptr) {
+            ro.validation = Validation::required;
+        }
+        auto r = make_renderer(kSize, kSize, ro);
+        if (!r) {
+            GTEST_SKIP() << "no Vulkan 1.3 driver on this machine";
+        }
+        TerrainOptions options;
+        options.entity_models = {{7, file, DVec3(0.0, 0.0, 2.0), {{1, "rotor"}}}};
+        const TerrainLoad load = r->load_terrain(open_db(dir), options);
+        EXPECT_TRUE(load.problems.empty()) << load.problems[0];
+        EntityPose pose{7, geodetic_to_ecef(at), body_to_ecef(at, Euler{}), {}};
+        Articulation spin;
+        spin.part = 1;
+        ASSERT_TRUE(pose.parts.push_back(spin));
+        // Each image a new frame's dither.
+        const auto image = [&](double rate_dps) {
+            pose.parts[0].rate_dps = Euler{rate_dps, 0.0, 0.0};
+            r->set_entity_poses(std::span(&pose, 1));
+            r->draw_scene_frame(std::span(&v, 1));
+            return r->read_back_rgba(0);
+        };
+        r->set_entity_poses(std::span(&pose, 1));
+        settle_models(*r, {v}, 1);
+        const auto still = image(0.0);
+        const Red r0 = red_of(still);
+        ASSERT_GT(r0.count, 100) << "no blade drawn (msaa " << msaa << ")";
+        Red r1;
+        double count = 0.0;
+        constexpr int kFrames = 8;
+        for (int f = 0; f < kFrames; ++f) {
+            const Red one = red_of(image(5400.0));  // a quarter turn a frame
+            count += one.count;
+            r1.west = std::min(r1.west, one.west);
+            r1.east = std::max(r1.east, one.east);
+        }
+        count /= kFrames;
+        if (msaa == 1) {
+            EXPECT_NEAR(count, r0.count, 0.1 * r0.count) << "coverage kept";
+        }
+        // The arc's ends: the outer copies' centres, 90 x (1/2 - 1/64) =
+        // 43.59 degrees either side, the blade's tips 7 m out.
+        const double c = std::cos(glm::radians(43.59375));
+        const double sn = std::sin(glm::radians(43.59375));
+        EXPECT_NEAR(r1.east, project_ne(7.0 * c, 7.0 * sn).x, 3.0) << "msaa " << msaa;
+        EXPECT_NEAR(r1.west, project_ne(7.0 * c, -7.0 * sn).x, 3.0) << "msaa " << msaa;
+        EXPECT_LT(r0.east - r0.west, 0.3 * (r1.east - r1.west));
+        // Its tip travelling under a step a frame (1.5 degrees at 7 m is
+        // 0.18 m): as it was, pixel for pixel.
+        EXPECT_EQ(image(1.5 * 60.0), still) << "msaa " << msaa;
+        EXPECT_EQ(r->validation_messages(), 0U);
+    }
+}
+
 // The image of a database seen from `v`, settled with its `placements`
 // models, drawn with `msaa` samples a pixel, lit by `sky` if given; empty
 // with no Vulkan (the caller skips).
