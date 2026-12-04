@@ -492,6 +492,11 @@ TEST(RideEntities, EntityPosesAreTheModelledActiveOnes) {
     EXPECT_FALSE(out[1].parts[0].enabled);
     EXPECT_EQ(out[1].parts[0].offset_m, rotor.offset_m);
     EXPECT_EQ(out[1].parts[0].angles.yaw_deg, 123.0);
+    // With a rate, carried on to the pose's time (D-064).
+    snapshot->entities[0].parts[0].rate_dps = Euler{10.0, 0.0, 0.0};
+    snapshot->entities[0].parts[0].set_at = LocalTime{};
+    ASSERT_EQ(entity_poses(*snapshot, LocalTime{} + std::chrono::seconds(2), models, out), 2U);
+    EXPECT_NEAR(out[1].parts[0].angles.yaw_deg, 143.0, 1e-9);
     EXPECT_TRUE(out[0].parts.empty());
     EXPECT_EQ(entity_poses(*snapshot, LocalTime{}, models, std::span(out.data(), 1)), 1U);
     const test::AllocationCounter counter;

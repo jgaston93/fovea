@@ -45,6 +45,8 @@ inline constexpr std::uint8_t kArticulatedPartControlId = 6;  // ICD 4.1.6, p. 7
 inline constexpr std::uint8_t kArticulatedPartControlSize = 32;
 inline constexpr std::uint8_t kShortArticulatedPartControlId = 7;  // ICD 4.1.7, p. 75
 inline constexpr std::uint8_t kShortArticulatedPartControlSize = 16;
+inline constexpr std::uint8_t kRateControlId = 8;  // ICD 4.1.8, p. 78
+inline constexpr std::uint8_t kRateControlSize = 32;
 inline constexpr std::uint8_t kCelestialSphereControlId = 9;  // ICD 4.1.9, p. 82
 inline constexpr std::uint8_t kCelestialSphereControlSize = 16;
 inline constexpr std::uint8_t kAtmosphereControlId = 10;  // ICD 4.1.10, p. 85
@@ -172,6 +174,23 @@ struct ShortArticulatedPartControl {
     bool part_enable_2 = false;
     float dof_1 = 0.0F;  // metres or degrees, as its DOF Select says
     float dof_2 = 0.0F;
+};
+
+// ICD 4.1.8 Rate Control (pp. 78-81): linear and angular rates for an
+// entity or, with Apply to Articulated Part, one of its parts (in the
+// submodel's axes; Coordinate System is then ignored). The IG keeps a rate
+// until the host changes it, carrying on from any position the host sets.
+struct RateControl {
+    std::uint16_t entity_id = 0;
+    std::uint8_t part_id = 0;
+    bool apply_to_part = false;
+    bool local_coordinates = false;  // Coordinate System: Local (1), else World/Parent
+    float x_rate_mps = 0.0F;
+    float y_rate_mps = 0.0F;
+    float z_rate_mps = 0.0F;
+    float roll_rate_dps = 0.0F;
+    float pitch_rate_dps = 0.0F;
+    float yaw_rate_dps = 0.0F;
 };
 
 // ICD 4.1.9 Celestial Sphere Control (p. 82-84): the date and time of day
@@ -311,6 +330,7 @@ std::size_t encode(const EntityControl& p, std::span<std::uint8_t> out, bool swa
 std::size_t encode(const ArticulatedPartControl& p, std::span<std::uint8_t> out, bool swap = false);
 std::size_t encode(const ShortArticulatedPartControl& p, std::span<std::uint8_t> out,
                    bool swap = false);
+std::size_t encode(const RateControl& p, std::span<std::uint8_t> out, bool swap = false);
 std::size_t encode(const CelestialSphereControl& p, std::span<std::uint8_t> out, bool swap = false);
 std::size_t encode(const AtmosphereControl& p, std::span<std::uint8_t> out, bool swap = false);
 std::size_t encode(const WeatherControl& p, std::span<std::uint8_t> out, bool swap = false);
@@ -371,6 +391,7 @@ std::optional<ArticulatedPartControl> decode_articulated_part_control(
     std::span<const std::uint8_t> in, bool swap);
 std::optional<ShortArticulatedPartControl> decode_short_articulated_part_control(
     std::span<const std::uint8_t> in, bool swap);
+std::optional<RateControl> decode_rate_control(std::span<const std::uint8_t> in, bool swap);
 std::optional<CelestialSphereControl> decode_celestial_sphere_control(
     std::span<const std::uint8_t> in, bool swap);
 std::optional<AtmosphereControl> decode_atmosphere_control(std::span<const std::uint8_t> in,

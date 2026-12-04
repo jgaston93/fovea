@@ -1049,5 +1049,62 @@ TEST(Cigi, ArticulatedPartPacketsNeedTheirSize) {
     EXPECT_FALSE(decode_articulated_part_control(brief, false).has_value());
 }
 
+// Rate Control (D-064), as Figure 52 lays it out (p. 78): entity 0x0102,
+// part 4, Apply to Articulated Part (bit 0) and Coordinate System (bit 1)
+// each alone, the six rates.
+template <typename Order>
+Bytes rate_control(Order order, std::uint8_t flags) {
+    return cat({{8, 32},
+                order(std::uint16_t{0x0102}),
+                {4, flags, 0, 0},
+                order(0.5F),
+                order(-1.5F),
+                order(2.0F),
+                order(-90.0F),
+                order(45.0F),
+                order(1548.0F)});
+}
+
+TEST(Cigi, RateControlMatchesTheIcdInBothOrders) {
+    for (const bool big : {true, false}) {
+        for (const std::uint8_t flags : {std::uint8_t{1}, std::uint8_t{2}}) {
+            const Bytes bytes = big ? rate_control([](auto v) { return be(v); }, flags)
+                                    : rate_control([](auto v) { return le(v); }, flags);
+            const bool swap = big ? needs_swap_from_big_endian() : !needs_swap_from_big_endian();
+            const auto r = decode_rate_control(bytes, swap);
+            ASSERT_TRUE(r.has_value());
+            EXPECT_EQ(r->entity_id, 0x0102);
+            EXPECT_EQ(r->part_id, 4);
+            EXPECT_EQ(r->apply_to_part, flags == 1);
+            EXPECT_EQ(r->local_coordinates, flags == 2);
+            EXPECT_EQ(r->x_rate_mps, 0.5F);
+            EXPECT_EQ(r->y_rate_mps, -1.5F);
+            EXPECT_EQ(r->z_rate_mps, 2.0F);
+            EXPECT_EQ(r->roll_rate_dps, -90.0F);
+            EXPECT_EQ(r->pitch_rate_dps, 45.0F);
+            EXPECT_EQ(r->yaw_rate_dps, 1548.0F);
+            std::array<std::uint8_t, 32> out{};
+            ASSERT_EQ(encode(*r, out, swap), 32U);
+            EXPECT_EQ(Bytes(out.begin(), out.end()), bytes);
+        }
+    }
+    // Reserved bits and bytes: ignored on the way in, sent as zero.
+    Bytes bytes = rate_control([](auto v) { return be(v); }, 0xFD);
+    bytes[6] = 0xFF;
+    bytes[7] = 0xFF;
+    const auto r = decode_rate_control(bytes, needs_swap_from_big_endian());
+    ASSERT_TRUE(r.has_value());
+    EXPECT_TRUE(r->apply_to_part);
+    EXPECT_FALSE(r->local_coordinates);
+    std::array<std::uint8_t, 32> out{};
+    ASSERT_EQ(encode(*r, out, needs_swap_from_big_endian()), 32U);
+    EXPECT_EQ(out[5], 1);
+    EXPECT_EQ(out[6], 0);
+    EXPECT_EQ(out[7], 0);
+    EXPECT_EQ(encode(RateControl{}, std::span(out).first(31)), 0U);
+    EXPECT_FALSE(decode_rate_control(std::span(bytes).first(31), false).has_value());
+    EXPECT_FALSE(decode_articulated_part_control(bytes, false).has_value());
+}
+
 }  // namespace
 }  // namespace fovea::cigi

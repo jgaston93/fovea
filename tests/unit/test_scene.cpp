@@ -108,5 +108,35 @@ TEST(SceneState, TheEnvironmentClockRunsFromWhenItWasSet) {
     EXPECT_NEAR(julian_date_at(e, later), 2461000.5, 1e-9);
 }
 
+// A part carried on by its rates (D-064): from where it was set, wrapped
+// into the ICD's ranges; nothing moves without rates.
+TEST(SceneState, ArticulationsCarryOnAtTheirRates) {
+    Articulation a;
+    a.angles = Euler{350.0, 80.0, 170.0};
+    a.offset_m = DVec3(1.0, 0.0, 0.0);
+    a.set_at = LocalTime{} + std::chrono::seconds(10);
+    const LocalTime later = a.set_at + std::chrono::milliseconds(500);
+    Articulation still = articulation_at(a, later);
+    EXPECT_EQ(still.angles.yaw_deg, 350.0);
+    EXPECT_EQ(still.set_at, later);
+    a.rate_dps = Euler{40.0, 30.0, 40.0};  // yaw, pitch, roll
+    a.offset_rate_mps = DVec3(0.0, 2.0, -4.0);
+    const Articulation m = articulation_at(a, later);
+    EXPECT_NEAR(m.angles.yaw_deg, 10.0, 1e-9);     // 350 + 20, wrapped
+    EXPECT_NEAR(m.angles.pitch_deg, 95.0, 1e-9);   // as far as it turns
+    EXPECT_NEAR(m.angles.roll_deg, -170.0, 1e-9);  // 190, wrapped
+    EXPECT_NEAR(m.offset_m.y, 1.0, 1e-12);
+    EXPECT_NEAR(m.offset_m.z, -2.0, 1e-12);
+    EXPECT_EQ(m.set_at, later);
+    // Carried on in two steps or one: the same place.
+    const Articulation two =
+        articulation_at(articulation_at(a, a.set_at + std::chrono::milliseconds(200)), later);
+    EXPECT_NEAR(two.angles.yaw_deg, m.angles.yaw_deg, 1e-9);
+    EXPECT_NEAR(two.angles.roll_deg, m.angles.roll_deg, 1e-9);
+    // Backwards too.
+    a.rate_dps = Euler{-100.0, 0.0, 0.0};
+    EXPECT_NEAR(articulation_at(a, later).angles.yaw_deg, 300.0, 1e-9);
+}
+
 }  // namespace
 }  // namespace fovea

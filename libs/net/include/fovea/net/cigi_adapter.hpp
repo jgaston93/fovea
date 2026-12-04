@@ -117,11 +117,13 @@ struct CigiAdapterStats {
     std::uint64_t messages = 0;       // host messages applied
     std::uint64_t articulations = 0;  // parts set (D-063): one a full packet, one each short DOF
     std::uint64_t articulations_unknown_entity = 0;  // for an entity the IG doesn't have
-    std::uint64_t articulations_full = 0;  // an entity's parts all taken (kMaxArticulations)
-    std::uint64_t rejected_messages = 0;   // malformed, or not starting with a valid IG Control
-    std::uint64_t truncated_messages = 0;  // larger than the receive buffer
-    std::uint64_t ignored_in_standby = 0;  // messages received in Reset/Standby
-    std::uint64_t stale_messages = 0;      // stamped earlier than the last: out of order
+    std::uint64_t articulations_full = 0;    // an entity's parts all taken (kMaxArticulations)
+    std::uint64_t part_rates = 0;            // Rate Control for a part applied (D-064)
+    std::uint64_t entity_rates_ignored = 0;  // Rate Control for a whole entity: not read
+    std::uint64_t rejected_messages = 0;     // malformed, or not starting with a valid IG Control
+    std::uint64_t truncated_messages = 0;    // larger than the receive buffer
+    std::uint64_t ignored_in_standby = 0;    // messages received in Reset/Standby
+    std::uint64_t stale_messages = 0;        // stamped earlier than the last: out of order
     std::uint64_t entity_updates = 0;
     std::uint64_t environment_updates = 0;  // Celestial Sphere, Atmosphere, Weather Control
     std::uint64_t weather_ignored = 0;      // Weather Controls for layers not drawn
@@ -167,9 +169,17 @@ public:
 private:
     bool apply(std::span<const std::uint8_t> message, SceneSnapshot& scene, LocalTime received);
     // Articulated Part Control and its short form (D-063).
-    void apply_articulation(const cigi::ArticulatedPartControl& p, SceneSnapshot& scene);
-    void apply_short_articulation(const cigi::ShortArticulatedPartControl& p, SceneSnapshot& scene);
-    Articulation* articulation(SceneSnapshot& scene, std::uint16_t entity, std::uint8_t part);
+    void apply_articulation(const cigi::ArticulatedPartControl& p, SceneSnapshot& scene,
+                            LocalTime at);
+    void apply_short_articulation(const cigi::ShortArticulatedPartControl& p, SceneSnapshot& scene,
+                                  LocalTime at);
+    void apply_rate(const cigi::RateControl& p, SceneSnapshot& scene, LocalTime at);
+    // The part, made if it's new, carried on by its rates to `at` (D-064).
+    Articulation* articulation(SceneSnapshot& scene, std::uint16_t entity, std::uint8_t part,
+                               LocalTime at);
+    // When a packet received at `received` was sampled: the host's clock
+    // where it stamps its messages, else its arrival (as an entity's pose).
+    LocalTime sample_time(LocalTime received) const;
     void apply_entity(const cigi::EntityControl& e, SceneSnapshot& scene, LocalTime received);
     void apply_celestial(const cigi::CelestialSphereControl& c, EnvironmentState& e,
                          LocalTime received);
