@@ -31,7 +31,9 @@ TEST(SceneState, ReaderSeesTheLatestPublishAndEditsKeepTheirState) {
 }
 
 TEST(SceneState, FindEntityById) {
-    SceneSnapshot s;
+    // On the heap: a snapshot is over a megabyte, past Windows's 1 MB stack.
+    const auto owned = std::make_unique<SceneSnapshot>();
+    SceneSnapshot& s = *owned;
     EntityState a;
     a.id = 3;
     EntityState b;
