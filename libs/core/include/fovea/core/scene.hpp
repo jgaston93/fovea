@@ -7,6 +7,8 @@
 // Views attach their viewpoint to an entity, or fix it in the world.
 
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -49,7 +51,35 @@ struct Articulation {
     bool enabled = true;  // drawn (the IG's default until the host says)
     DVec3 offset_m{0.0};  // along x, y, z
     Euler angles;         // degrees: yaw about z, pitch about y, roll about x
+    // Rate Control (D-064): carried on from offset_m and angles, as they
+    // were at set_at, at these rates until the host changes them.
+    DVec3 offset_rate_mps{0.0};
+    Euler rate_dps;  // yaw, pitch and roll rates
+    LocalTime set_at;
 };
+
+// A part where its rates have carried it by `at` (D-064): its offsets and
+// angles advanced from set_at; yaw kept in [0, 360), pitch and roll in
+// [-180, 180) (the same rotation). Set at `at` too.
+inline Articulation articulation_at(const Articulation& a, LocalTime at) {
+    Articulation out = a;
+    out.set_at = at;
+    const double dt = std::chrono::duration<double>(at - a.set_at).count();
+    if (dt == 0.0 || (a.offset_rate_mps == DVec3(0.0) && a.rate_dps.yaw_deg == 0.0 &&
+                      a.rate_dps.pitch_deg == 0.0 && a.rate_dps.roll_deg == 0.0)) {
+        return out;
+    }
+    const auto wrap = [](double deg, double low) {
+        double d = std::fmod(deg - low, 360.0);
+        d += d < 0.0 ? 360.0 : 0.0;
+        return (d >= 360.0 ? 0.0 : d) + low;  // a hair under 0 rounds to 360
+    };
+    out.offset_m += a.offset_rate_mps * dt;
+    out.angles.yaw_deg = wrap(a.angles.yaw_deg + a.rate_dps.yaw_deg * dt, 0.0);
+    out.angles.pitch_deg = wrap(a.angles.pitch_deg + a.rate_dps.pitch_deg * dt, -180.0);
+    out.angles.roll_deg = wrap(a.angles.roll_deg + a.rate_dps.roll_deg * dt, -180.0);
+    return out;
+}
 
 inline constexpr std::size_t kMaxArticulations = 8;
 inline constexpr std::size_t kMaxEntities = 1024;

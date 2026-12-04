@@ -31,7 +31,9 @@ TEST(SceneState, ReaderSeesTheLatestPublishAndEditsKeepTheirState) {
 }
 
 TEST(SceneState, FindEntityById) {
-    SceneSnapshot s;
+    // On the heap: a snapshot is over a megabyte, past Windows's 1 MB stack.
+    const auto owned = std::make_unique<SceneSnapshot>();
+    SceneSnapshot& s = *owned;
     EntityState a;
     a.id = 3;
     EntityState b;
@@ -106,6 +108,46 @@ TEST(SceneState, TheEnvironmentClockRunsFromWhenItWasSet) {
     e.time_runs = true;
     EXPECT_DOUBLE_EQ(julian_date_at(e, e.set_at), 2461000.25);
     EXPECT_NEAR(julian_date_at(e, later), 2461000.5, 1e-9);
+}
+
+// A part carried on by its rates (D-064): from where it was set, wrapped
+// into the ICD's ranges; nothing moves without rates.
+TEST(SceneState, ArticulationsCarryOnAtTheirRates) {
+    Articulation a;
+    a.angles = Euler{350.0, 170.0, 170.0};
+    a.offset_m = DVec3(1.0, 0.0, 0.0);
+    a.set_at = LocalTime{} + std::chrono::seconds(10);
+    const LocalTime later = a.set_at + std::chrono::milliseconds(500);
+    Articulation still = articulation_at(a, later);
+    EXPECT_EQ(still.angles.yaw_deg, 350.0);
+    EXPECT_EQ(still.set_at, later);
+    a.rate_dps = Euler{40.0, 30.0, 40.0};  // yaw, pitch, roll
+    a.offset_rate_mps = DVec3(0.5, 2.0, -4.0);
+    const Articulation m = articulation_at(a, later);
+    EXPECT_NEAR(m.angles.yaw_deg, 10.0, 1e-9);      // 350 + 20, wrapped
+    EXPECT_NEAR(m.angles.pitch_deg, -175.0, 1e-9);  // 185, wrapped as roll is, not yaw
+    EXPECT_NEAR(m.angles.roll_deg, -170.0, 1e-9);   // 190, wrapped
+    EXPECT_NEAR(m.offset_m.x, 1.25, 1e-12);
+    EXPECT_NEAR(m.offset_m.y, 1.0, 1e-12);
+    EXPECT_NEAR(m.offset_m.z, -2.0, 1e-12);
+    EXPECT_EQ(m.set_at, later);
+    // Carried on in two steps or one: the same place.
+    const Articulation two =
+        articulation_at(articulation_at(a, a.set_at + std::chrono::milliseconds(200)), later);
+    EXPECT_NEAR(two.angles.yaw_deg, m.angles.yaw_deg, 1e-9);
+    EXPECT_NEAR(two.angles.roll_deg, m.angles.roll_deg, 1e-9);
+    // Backwards too.
+    a.rate_dps = Euler{-100.0, 0.0, 0.0};
+    EXPECT_NEAR(articulation_at(a, later).angles.yaw_deg, 300.0, 1e-9);
+    // A hair under a whole turn stays under it: [0, 360), [-180, 180).
+    Articulation edge;
+    edge.angles = Euler{-1e-14, -180.0 - 1e-14, 0.0};
+    edge.rate_dps = Euler{1e-20, 0.0, 0.0};
+    const Articulation e = articulation_at(edge, edge.set_at + std::chrono::seconds(1));
+    EXPECT_GE(e.angles.yaw_deg, 0.0);
+    EXPECT_LT(e.angles.yaw_deg, 360.0);
+    EXPECT_GE(e.angles.pitch_deg, -180.0);
+    EXPECT_LT(e.angles.pitch_deg, 180.0);
 }
 
 }  // namespace

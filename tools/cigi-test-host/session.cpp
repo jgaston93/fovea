@@ -89,10 +89,10 @@ void Session::send_frame(const FlightState& state, LocalTime t) {
 
     // IG Control, entity 0, and an environment change at most: the
     // celestial sphere, the atmosphere and six weather layers.
-    std::array<std::uint8_t, cigi::kIgControlSize + cigi::kEntityControlSize +
-                                 cigi::kCelestialSphereControlSize + cigi::kAtmosphereControlSize +
-                                 kMaxWeatherLayers * cigi::kWeatherControlSize +
-                                 kMaxArticulations * cigi::kArticulatedPartControlSize>
+    std::array<std::uint8_t,
+               cigi::kIgControlSize + cigi::kEntityControlSize + cigi::kCelestialSphereControlSize +
+                   cigi::kAtmosphereControlSize + kMaxWeatherLayers * cigi::kWeatherControlSize +
+                   kMaxArticulations*(cigi::kArticulatedPartControlSize + cigi::kRateControlSize)>
         out{};
     std::size_t n = cigi::encode(ig, out, swap_);
     // Until the IG reports Operate, IG Control alone (ICD 2.8).
@@ -123,6 +123,14 @@ void Session::send_frame(const FlightState& state, LocalTime t) {
                 a.yaw_deg = angle;
             }
             n += cigi::encode(a, std::span(out).subspan(n), swap_);
+            // Its rate too (D-064), so the IG turns it between messages.
+            cigi::RateControl r;
+            r.entity_id = 0;
+            r.part_id = part.part;
+            r.apply_to_part = true;
+            const auto rate = static_cast<float>(part.rate_dps);
+            (part.dof == cigi::DofSelect::roll ? r.roll_rate_dps : r.yaw_rate_dps) = rate;
+            n += cigi::encode(r, std::span(out).subspan(n), swap_);
         }
         if (pending_.celestial) {
             n += cigi::encode(*pending_.celestial, std::span(out).subspan(n), swap_);

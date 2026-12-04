@@ -789,7 +789,11 @@ TEST(CigiAdapter, SteadyStateAllocatesNothing) {
     brief.dof_select_1 = cigi::DofSelect::roll;
     brief.part_enable_1 = true;
     brief.dof_1 = 10.0F;
-    const Bytes message = message_of(operate(), entity(0, 1.0, 2.0, 3.0), part, brief);
+    cigi::RateControl rate;  // D-064
+    rate.part_id = 1;
+    rate.apply_to_part = true;
+    rate.yaw_rate_dps = 1548.0F;
+    const Bytes message = message_of(operate(), entity(0, 1.0, 2.0, 3.0), part, brief, rate);
     std::array<std::uint8_t, 64> drain{};
     auto round = [&](std::uint64_t frame) {
         host.send(message);
@@ -1000,6 +1004,113 @@ TEST(CigiAdapter, ShortArticulatedPartsAndTheirLimits) {
     ASSERT_TRUE(
         poll_until(adapter, *scene, [&] { return find_entity(scene->latest(), 0) != nullptr; }));
     EXPECT_TRUE(find_entity(scene->latest(), 0)->parts.empty());
+}
+
+// Rate Control (D-064): a part's rates kept, carried on from wherever it
+// is when an angle is set; an entity's own rates not read; a rate for a
+// part not yet known makes it; gone with the entity.
+TEST(CigiAdapter, PartRatesCarryOnFromWhatTheHostSets) {
+    auto scene = std::make_unique<SceneState>();
+    CigiAdapter adapter(CigiAdapterOptions{});
+    Host host(adapter.port());
+    start_operating(adapter, *scene, host);
+    cigi::ArticulatedPartControl a;
+    a.part_id = 1;
+    a.part_enable = true;
+    a.yaw_enable = true;
+    a.yaw_deg = 10.0F;
+    cigi::RateControl r;
+    r.part_id = 1;
+    r.apply_to_part = true;
+    r.yaw_rate_dps = 90.0F;
+    r.roll_rate_dps = 30.0F;
+    r.x_rate_mps = 0.25F;
+    r.y_rate_mps = -0.5F;
+    r.z_rate_mps = 2.0F;
+    // Its stamps don't matter here: they run faster than the messages, so
+    // the host's clock is placed by arrival (see PartTimesAreTheHostsStamps).
+    host.send(message_of(operate(1, 0), entity(0, 34.6, -86.7, 500.0), a, r));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 2; }));
+    const Articulation* p = part_of(scene->latest(), 0, 1);
+    ASSERT_NE(p, nullptr);
+    EXPECT_DOUBLE_EQ(p->rate_dps.yaw_deg, 90.0);
+    EXPECT_DOUBLE_EQ(p->rate_dps.roll_deg, 30.0);
+    EXPECT_EQ(p->offset_rate_mps, DVec3(0.25, -0.5, 2.0));
+    const LocalTime t0 = p->set_at;
+    EXPECT_NEAR(articulation_at(*p, t0 + std::chrono::milliseconds(500)).angles.yaw_deg, 55.0,
+                1e-9);
+    // Later the host sets only the yaw: the roll it didn't set has carried
+    // on meanwhile, the yaw starts again from 100. (The adapter places the
+    // host's clock by arrival, so the time between is measured, not the
+    // stamps': messages here come faster than their stamps say.)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    cigi::ArticulatedPartControl b = a;
+    b.yaw_deg = 100.0F;
+    host.send(message_of(operate(2, 50'000), entity(0, 34.6, -86.7, 500.0), b));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 3; }));
+    p = part_of(scene->latest(), 0, 1);
+    ASSERT_NE(p, nullptr);
+    const double dt1 = std::chrono::duration<double>(p->set_at - t0).count();
+    EXPECT_GT(dt1, 0.0);
+    EXPECT_DOUBLE_EQ(p->angles.yaw_deg, 100.0);
+    EXPECT_NEAR(p->angles.roll_deg, 30.0 * dt1, 1e-9);
+    EXPECT_DOUBLE_EQ(p->rate_dps.yaw_deg, 90.0);  // kept
+    const LocalTime t1 = p->set_at;
+    // All rates zero: it stops where it is.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    cigi::RateControl stop;
+    stop.part_id = 1;
+    stop.apply_to_part = true;
+    host.send(message_of(operate(3, 100'000), stop));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 4; }));
+    p = part_of(scene->latest(), 0, 1);
+    const double dt2 = std::chrono::duration<double>(p->set_at - t1).count();
+    EXPECT_GT(dt2, 0.0);
+    EXPECT_NEAR(p->angles.yaw_deg, 100.0 + 90.0 * dt2, 1e-9);
+    EXPECT_NEAR(articulation_at(*p, p->set_at + std::chrono::seconds(3)).angles.yaw_deg,
+                p->angles.yaw_deg, 1e-9);
+    // An entity's own rates: counted, not read. A rate for a new part makes it.
+    cigi::RateControl whole = r;
+    whole.apply_to_part = false;
+    cigi::RateControl fresh = r;
+    fresh.part_id = 7;
+    host.send(message_of(operate(4, 150'000), whole, fresh));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 5; }));
+    EXPECT_EQ(adapter.stats().entity_rates_ignored, 1U);
+    EXPECT_EQ(adapter.stats().part_rates, 3U);
+    ASSERT_NE(part_of(scene->latest(), 0, 7), nullptr);
+    EXPECT_DOUBLE_EQ(part_of(scene->latest(), 0, 7)->rate_dps.yaw_deg, 90.0);
+    // Destroyed: the rates go with it.
+    cigi::EntityControl gone = entity(0, 34.6, -86.7, 500.0);
+    gone.entity_state = cigi::EntityState::destroyed;
+    host.send(message_of(operate(5, 200'000), gone));
+    host.send(message_of(operate(6, 250'000), entity(0, 34.6, -86.7, 500.0)));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 7; }));
+    EXPECT_EQ(part_of(scene->latest(), 0, 1), nullptr);
+    EXPECT_EQ(part_of(scene->latest(), 0, 7), nullptr);
+}
+
+// A part's time is its message's sample time (D-064): with stamps slower
+// than arrival (30 ms apart, stamped 10 ms apart), the host's clock, not
+// the arrival, so a part turns as far as the host's time says.
+TEST(CigiAdapter, PartTimesAreTheHostsStamps) {
+    auto scene = std::make_unique<SceneState>();
+    CigiAdapter adapter(CigiAdapterOptions{});
+    Host host(adapter.port());
+    start_operating(adapter, *scene, host);
+    cigi::RateControl r;
+    r.part_id = 1;
+    r.apply_to_part = true;
+    r.yaw_rate_dps = 100.0F;
+    host.send(message_of(operate(1, 0), entity(0, 34.6, -86.7, 500.0), r));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 2; }));
+    const LocalTime t0 = part_of(scene->latest(), 0, 1)->set_at;
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    host.send(message_of(operate(2, 1000), r));  // 10 ms later by its clock
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 3; }));
+    const Articulation* p = part_of(scene->latest(), 0, 1);
+    EXPECT_NEAR(std::chrono::duration<double>(p->set_at - t0).count(), 0.010, 1e-4);
+    EXPECT_NEAR(p->angles.yaw_deg, 1.0, 1e-2);
 }
 
 }  // namespace

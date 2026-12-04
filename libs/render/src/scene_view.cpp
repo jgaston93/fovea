@@ -234,6 +234,9 @@ std::size_t entity_poses(const SceneSnapshot& snapshot, LocalTime at,
         }
         const Pose p = pose_at(*e, at, snapshot.smoothing_allowed);
         out[n] = {m.entity, p.ecef, p.orientation, e->parts};
+        for (Articulation& a : out[n].parts) {
+            a = articulation_at(a, at);  // carried on by its rates (D-064)
+        }
         ++n;
     }
     return n;

@@ -57,6 +57,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             if (const auto a = decode_short_articulated_part_control(p.bytes, reader.swapped())) {
                 check_round_trip(*a, decode_short_articulated_part_control);
             }
+            if (const auto r = decode_rate_control(p.bytes, reader.swapped())) {
+                check_round_trip(*r, decode_rate_control);
+            }
             if (const auto c = decode_celestial_sphere_control(p.bytes, reader.swapped())) {
                 check_round_trip(*c, decode_celestial_sphere_control);
             }

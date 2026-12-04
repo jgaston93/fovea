@@ -381,13 +381,19 @@ bool CigiAdapter::apply(std::span<const std::uint8_t> message, SceneSnapshot& sc
             }
         } else if (packet.id == cigi::kArticulatedPartControlId) {
             if (const auto a = cigi::decode_articulated_part_control(packet.bytes, swap)) {
-                apply_articulation(*a, scene);
+                apply_articulation(*a, scene, sample_time(received));
             } else {
                 ++stats_.rejected_packets;
             }
         } else if (packet.id == cigi::kShortArticulatedPartControlId) {
             if (const auto a = cigi::decode_short_articulated_part_control(packet.bytes, swap)) {
-                apply_short_articulation(*a, scene);
+                apply_short_articulation(*a, scene, sample_time(received));
+            } else {
+                ++stats_.rejected_packets;
+            }
+        } else if (packet.id == cigi::kRateControlId) {
+            if (const auto r = cigi::decode_rate_control(packet.bytes, swap)) {
+                apply_rate(*r, scene, sample_time(received));
             } else {
                 ++stats_.rejected_packets;
             }
@@ -452,8 +458,7 @@ void CigiAdapter::apply_entity(const cigi::EntityControl& e, SceneSnapshot& scen
     pose.host_t.seconds = static_cast<double>(host_ticks_) * kSecondsPerTick;
     pose.host_t.valid = host_time_valid_;
     pose.recv_t = received;
-    pose.sample_t =
-        host_time_valid_ && host_epoch_ ? *host_epoch_ + ticks_to_duration(host_ticks_) : received;
+    pose.sample_t = sample_time(received);
     if (entity == nullptr) {
         EntityState created;
         created.id = e.entity_id;
@@ -474,10 +479,15 @@ void CigiAdapter::apply_entity(const cigi::EntityControl& e, SceneSnapshot& scen
     ++stats_.entity_updates;
 }
 
+LocalTime CigiAdapter::sample_time(LocalTime received) const {
+    return host_time_valid_ && host_epoch_ ? *host_epoch_ + ticks_to_duration(host_ticks_)
+                                           : received;
+}
+
 // The part `part` of entity `entity`, made if it's new (shown, at rest);
 // null with no such entity, or its parts all taken (each counted).
 Articulation* CigiAdapter::articulation(SceneSnapshot& scene, std::uint16_t entity,
-                                        std::uint8_t part) {
+                                        std::uint8_t part, LocalTime at) {
     EntityState* e = find_entity(scene, entity);
     if (e == nullptr) {
         ++stats_.articulations_unknown_entity;
@@ -485,11 +495,15 @@ Articulation* CigiAdapter::articulation(SceneSnapshot& scene, std::uint16_t enti
     }
     for (Articulation& a : e->parts) {
         if (a.part == part) {
+            // Carried on to now, so what's set next starts from here and
+            // what isn't keeps going (ICD 4.1.8, p. 78).
+            a = articulation_at(a, at);
             return &a;
         }
     }
     Articulation made;
     made.part = part;
+    made.set_at = at;
     if (!e->parts.push_back(made)) {
         ++stats_.articulations_full;
         return nullptr;
@@ -497,8 +511,9 @@ Articulation* CigiAdapter::articulation(SceneSnapshot& scene, std::uint16_t enti
     return e->parts.end() - 1;
 }
 
-void CigiAdapter::apply_articulation(const cigi::ArticulatedPartControl& p, SceneSnapshot& scene) {
-    Articulation* a = articulation(scene, p.entity_id, p.part_id);
+void CigiAdapter::apply_articulation(const cigi::ArticulatedPartControl& p, SceneSnapshot& scene,
+                                     LocalTime at) {
+    Articulation* a = articulation(scene, p.entity_id, p.part_id, at);
     if (a == nullptr) {
         return;
     }
@@ -525,14 +540,14 @@ void CigiAdapter::apply_articulation(const cigi::ArticulatedPartControl& p, Scen
 }
 
 void CigiAdapter::apply_short_articulation(const cigi::ShortArticulatedPartControl& p,
-                                           SceneSnapshot& scene) {
+                                           SceneSnapshot& scene, LocalTime at) {
     // Each degree of freedom in turn: the second last, so it wins where both
     // set the same one (ICD p. 75).
     const auto one = [&](std::uint8_t part, cigi::DofSelect dof, bool enable, float value) {
         if (dof == cigi::DofSelect::not_used) {
             return;  // its value and enable ignored (Table 13)
         }
-        Articulation* a = articulation(scene, p.entity_id, part);
+        Articulation* a = articulation(scene, p.entity_id, part, at);
         if (a == nullptr) {
             return;
         }
@@ -564,6 +579,25 @@ void CigiAdapter::apply_short_articulation(const cigi::ShortArticulatedPartContr
     };
     one(p.part_id_1, p.dof_select_1, p.part_enable_1, p.dof_1);
     one(p.part_id_2, p.dof_select_2, p.part_enable_2, p.dof_2);
+}
+
+// Rate Control (D-064; ICD 4.1.8): a part's rates, kept until changed,
+// carried on from where it is now. An entity's own rates aren't read: an
+// entity's motion between its Entity Controls is Fovea's smoothing's.
+void CigiAdapter::apply_rate(const cigi::RateControl& p, SceneSnapshot& scene, LocalTime at) {
+    if (!p.apply_to_part) {
+        ++stats_.entity_rates_ignored;
+        return;
+    }
+    Articulation* a = articulation(scene, p.entity_id, p.part_id, at);
+    if (a == nullptr) {
+        return;
+    }
+    a->offset_rate_mps = DVec3(static_cast<double>(p.x_rate_mps), static_cast<double>(p.y_rate_mps),
+                               static_cast<double>(p.z_rate_mps));
+    a->rate_dps = Euler{static_cast<double>(p.yaw_rate_dps), static_cast<double>(p.pitch_rate_dps),
+                        static_cast<double>(p.roll_rate_dps)};
+    ++stats_.part_rates;
 }
 
 void CigiAdapter::apply_celestial(const cigi::CelestialSphereControl& c, EnvironmentState& e,

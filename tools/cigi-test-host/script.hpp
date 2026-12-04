@@ -44,7 +44,8 @@
 //   enable = true           # false removes the layer
 //
 // Entity 0's articulated parts (D-063), each turning steadily, sent in
-// every message with entity 0 (Articulated Part Control):
+// every message with entity 0 (Articulated Part Control, and Rate Control,
+// D-064):
 //
 //   [[articulation]]
 //   part = 1                # Articulated Part ID

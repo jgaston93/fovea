@@ -459,6 +459,50 @@ std::optional<ShortArticulatedPartControl> decode_short_articulated_part_control
     return p;
 }
 
+// ICD 4.1.8, Figure 52 (p. 78):
+//   0 Packet ID = 8 | 1 Packet Size = 32 | 2-3 Entity ID
+//   4 Articulated Part ID | 5 Reserved (7-2), Coordinate System (1),
+//     Apply to Articulated Part (0) | 6-7 Reserved
+//   8-11 X Linear Rate | 12-15 Y | 16-19 Z | 20-23 Roll Angular Rate
+//   24-27 Pitch | 28-31 Yaw
+std::size_t encode(const RateControl& p, std::span<std::uint8_t> out, bool swap) {
+    if (out.size() < kRateControlSize) {
+        return 0;
+    }
+    clear(out, kRateControlSize);
+    out[0] = kRateControlId;
+    out[1] = kRateControlSize;
+    put(out, 2, p.entity_id, swap);
+    out[4] = p.part_id;
+    out[5] = static_cast<std::uint8_t>(field(flag(p.apply_to_part), 0, 1) |
+                                       field(flag(p.local_coordinates), 1, 1));
+    put(out, 8, p.x_rate_mps, swap);
+    put(out, 12, p.y_rate_mps, swap);
+    put(out, 16, p.z_rate_mps, swap);
+    put(out, 20, p.roll_rate_dps, swap);
+    put(out, 24, p.pitch_rate_dps, swap);
+    put(out, 28, p.yaw_rate_dps, swap);
+    return kRateControlSize;
+}
+
+std::optional<RateControl> decode_rate_control(std::span<const std::uint8_t> in, bool swap) {
+    if (!has_packet(in, kRateControlId, kRateControlSize)) {
+        return std::nullopt;
+    }
+    RateControl p;
+    p.entity_id = get<std::uint16_t>(in, 2, swap);
+    p.part_id = in[4];
+    p.apply_to_part = bits(in[5], 0, 1) != 0;
+    p.local_coordinates = bits(in[5], 1, 1) != 0;
+    p.x_rate_mps = get<float>(in, 8, swap);
+    p.y_rate_mps = get<float>(in, 12, swap);
+    p.z_rate_mps = get<float>(in, 16, swap);
+    p.roll_rate_dps = get<float>(in, 20, swap);
+    p.pitch_rate_dps = get<float>(in, 24, swap);
+    p.yaw_rate_dps = get<float>(in, 28, swap);
+    return p;
+}
+
 // ICD 4.2.1, Figure 109 (p. 212):
 //   0 Packet ID = 101 | 1 Packet Size = 24 | 2 Major Version = 3 | 3 Database Number
 //   4 IG Status Code | 5 Minor Version (7-4), Earth Reference Model (3),

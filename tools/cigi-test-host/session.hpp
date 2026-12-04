@@ -52,7 +52,8 @@ public:
     // before then adds to it.
     void queue_environment(const EnvironmentChange& change);
 
-    // Entity 0's parts turning steadily (D-063), sent with entity 0 in
+    // Entity 0's parts turning steadily (D-063), each with its Rate Control
+    // (D-064), sent with entity 0 in
     // every message from now on: each angle its rate times the time since
     // the session started, in the ICD's range (yaw [0, 360), roll
     // [-180, 180)).
