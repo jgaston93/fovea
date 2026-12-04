@@ -41,6 +41,10 @@ inline constexpr std::uint8_t kIgControlId = 1;  // ICD 4.1.1, p. 42
 inline constexpr std::uint8_t kIgControlSize = 24;
 inline constexpr std::uint8_t kEntityControlId = 2;  // ICD 4.1.2, p. 48
 inline constexpr std::uint8_t kEntityControlSize = 48;
+inline constexpr std::uint8_t kArticulatedPartControlId = 6;  // ICD 4.1.6, p. 71
+inline constexpr std::uint8_t kArticulatedPartControlSize = 32;
+inline constexpr std::uint8_t kShortArticulatedPartControlId = 7;  // ICD 4.1.7, p. 75
+inline constexpr std::uint8_t kShortArticulatedPartControlSize = 16;
 inline constexpr std::uint8_t kCelestialSphereControlId = 9;  // ICD 4.1.9, p. 82
 inline constexpr std::uint8_t kCelestialSphereControlSize = 16;
 inline constexpr std::uint8_t kAtmosphereControlId = 10;  // ICD 4.1.10, p. 85
@@ -119,6 +123,55 @@ struct EntityControl {
     double lat_or_x = 0.0;
     double lon_or_y = 0.0;
     double alt_or_z = 0.0;
+};
+
+// ICD 4.1.6 Articulated Part Control (pp. 71-74): an entity's articulated
+// part (a submodel: a rotor, a door), its offsets along and angles about the
+// submodel's own axes, each applied only where its enable is set; the part
+// itself shown or not (Articulated Part Enable, applied every packet).
+// Offsets in metres from the submodel's reference point; roll about its X
+// axis after yaw and pitch, pitch about its Y after yaw, yaw about its Z
+// (the ICD's ranges: roll -180 to 180, pitch -90 to 90, yaw 0 to 360).
+struct ArticulatedPartControl {
+    std::uint16_t entity_id = 0;
+    std::uint8_t part_id = 0;
+    bool part_enable = false;
+    bool x_offset_enable = false;
+    bool y_offset_enable = false;
+    bool z_offset_enable = false;
+    bool roll_enable = false;
+    bool pitch_enable = false;
+    bool yaw_enable = false;
+    float x_offset_m = 0.0F;
+    float y_offset_m = 0.0F;
+    float z_offset_m = 0.0F;
+    float roll_deg = 0.0F;
+    float pitch_deg = 0.0F;
+    float yaw_deg = 0.0F;
+};
+
+// ICD 4.1.7 Short Articulated Part Control (pp. 75-77): up to two degrees of
+// freedom, of one part or two of the same entity. A DOF Select of Not Used
+// ignores its value and its part's enable.
+enum class DofSelect : std::uint8_t {
+    not_used = 0,
+    x_offset = 1,
+    y_offset = 2,
+    z_offset = 3,
+    yaw = 4,
+    pitch = 5,
+    roll = 6,
+};
+struct ShortArticulatedPartControl {
+    std::uint16_t entity_id = 0;
+    std::uint8_t part_id_1 = 0;
+    std::uint8_t part_id_2 = 0;
+    DofSelect dof_select_1 = DofSelect::not_used;
+    DofSelect dof_select_2 = DofSelect::not_used;
+    bool part_enable_1 = false;
+    bool part_enable_2 = false;
+    float dof_1 = 0.0F;  // metres or degrees, as its DOF Select says
+    float dof_2 = 0.0F;
 };
 
 // ICD 4.1.9 Celestial Sphere Control (p. 82-84): the date and time of day
@@ -255,6 +308,9 @@ struct HatHotExtendedResponse {
 // computer's (swaps()).
 std::size_t encode(const IgControl& p, std::span<std::uint8_t> out, bool swap = false);
 std::size_t encode(const EntityControl& p, std::span<std::uint8_t> out, bool swap = false);
+std::size_t encode(const ArticulatedPartControl& p, std::span<std::uint8_t> out, bool swap = false);
+std::size_t encode(const ShortArticulatedPartControl& p, std::span<std::uint8_t> out,
+                   bool swap = false);
 std::size_t encode(const CelestialSphereControl& p, std::span<std::uint8_t> out, bool swap = false);
 std::size_t encode(const AtmosphereControl& p, std::span<std::uint8_t> out, bool swap = false);
 std::size_t encode(const WeatherControl& p, std::span<std::uint8_t> out, bool swap = false);
@@ -305,11 +361,16 @@ private:
 // packet is shorter than the ICD's size, or a field holds a value the ICD
 // leaves undefined (Entity State or Ground/Ocean Clamp 3; IG Mode 3 in IG
 // Control, which only the IG may report; Weather Control Scope 3 or
-// Severity over 5; HAT/HOT Request Type 3). Reserved bits are ignored, and
+// Severity over 5; HAT/HOT Request Type 3; a Short Articulated Part
+// Control's DOF Select 7). Reserved bits are ignored, and
 // longer packets accepted (ICD 2.11, rule 4: later versions may use both).
 // `swap`: MessageReader::swapped().
 std::optional<IgControl> decode_ig_control(std::span<const std::uint8_t> in, bool swap);
 std::optional<EntityControl> decode_entity_control(std::span<const std::uint8_t> in, bool swap);
+std::optional<ArticulatedPartControl> decode_articulated_part_control(
+    std::span<const std::uint8_t> in, bool swap);
+std::optional<ShortArticulatedPartControl> decode_short_articulated_part_control(
+    std::span<const std::uint8_t> in, bool swap);
 std::optional<CelestialSphereControl> decode_celestial_sphere_control(
     std::span<const std::uint8_t> in, bool swap);
 std::optional<AtmosphereControl> decode_atmosphere_control(std::span<const std::uint8_t> in,

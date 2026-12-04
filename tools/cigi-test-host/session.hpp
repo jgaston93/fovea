@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "flight.hpp"
 #include "fovea/core/time.hpp"
@@ -47,6 +48,11 @@ public:
     // before then adds to it.
     void queue_environment(const EnvironmentChange& change);
 
+    // Entity 0's parts turning steadily (D-063), sent with entity 0 in
+    // every message from now on: each angle its rate times the time since
+    // the session started, in [0, 360).
+    void set_articulations(const std::vector<SpinningPart>& parts);
+
     // Waits up to `timeout_ms` for a Start of Frame and reads it (and any
     // others waiting). True if one arrived. For synchronous mode.
     bool wait_start_of_frame(int timeout_ms);
@@ -74,6 +80,7 @@ private:
     // When each recent host frame was sent, by frame number modulo the size.
     std::array<std::optional<LocalTime>, 256> sent_{};
     EnvironmentChange pending_;
+    std::vector<SpinningPart> articulations_;
     SessionStats stats_;
 };
 

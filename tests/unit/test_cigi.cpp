@@ -880,3 +880,117 @@ TEST(Cigi, HatHotPacketsNeedTheirSize) {
 
 }  // namespace
 }  // namespace fovea::cigi
+
+namespace fovea::cigi {
+namespace {
+
+// Articulated Part Control (D-063), as Figure 50 lays it out (p. 71):
+// entity 0x0102, part 3, flags (yaw, roll, Y, part enable), the six floats.
+template <typename Order>
+Bytes articulated_part(Order order) {
+    return cat({{6, 32},
+                order(std::uint16_t{0x0102}),
+                {3, 0b0101'0101, 0, 0},
+                order(1.5F),
+                order(-2.25F),
+                order(0.75F),
+                order(-30.0F),
+                order(12.0F),
+                order(270.0F)});
+}
+
+// Short Articulated Part Control (Figure 51, p. 75): parts 1 and 2, DOF
+// Select 1 yaw (4), DOF Select 2 pitch (5), part enable 1 set, 2 clear.
+template <typename Order>
+Bytes short_articulated_part(Order order) {
+    return cat({{7, 16},
+                order(std::uint16_t{0x0102}),
+                {1, 2, static_cast<std::uint8_t>(4U | (5U << 3U) | (1U << 6U)), 0},
+                order(123.5F),
+                order(-15.0F)});
+}
+
+TEST(Cigi, ArticulatedPartControlMatchesTheIcdInBothOrders) {
+    for (const bool big : {true, false}) {
+        const Bytes bytes = big ? articulated_part([](auto v) { return be(v); })
+                                : articulated_part([](auto v) { return le(v); });
+        const bool swap = big ? needs_swap_from_big_endian() : !needs_swap_from_big_endian();
+        const auto a = decode_articulated_part_control(bytes, swap);
+        ASSERT_TRUE(a.has_value());
+        EXPECT_EQ(a->entity_id, 0x0102);
+        EXPECT_EQ(a->part_id, 3);
+        EXPECT_TRUE(a->part_enable);
+        EXPECT_FALSE(a->x_offset_enable);
+        EXPECT_TRUE(a->y_offset_enable);
+        EXPECT_FALSE(a->z_offset_enable);
+        EXPECT_TRUE(a->roll_enable);
+        EXPECT_FALSE(a->pitch_enable);
+        EXPECT_TRUE(a->yaw_enable);
+        EXPECT_EQ(a->x_offset_m, 1.5F);
+        EXPECT_EQ(a->y_offset_m, -2.25F);
+        EXPECT_EQ(a->z_offset_m, 0.75F);
+        EXPECT_EQ(a->roll_deg, -30.0F);
+        EXPECT_EQ(a->pitch_deg, 12.0F);
+        EXPECT_EQ(a->yaw_deg, 270.0F);
+        // And back to the same bytes (reserved bits as zero).
+        std::array<std::uint8_t, 32> out{};
+        ASSERT_EQ(encode(*a, out, swap), 32U);
+        EXPECT_EQ(Bytes(out.begin(), out.end()), bytes);
+    }
+    // Bit 7, reserved: ignored on the way in, sent as zero.
+    Bytes bytes = articulated_part([](auto v) { return be(v); });
+    bytes[5] = static_cast<std::uint8_t>(bytes[5] | 0x80U);
+    bytes[6] = 0xFF;
+    const auto a = decode_articulated_part_control(bytes, needs_swap_from_big_endian());
+    ASSERT_TRUE(a.has_value());
+    std::array<std::uint8_t, 32> out{};
+    ASSERT_EQ(encode(*a, out, needs_swap_from_big_endian()), 32U);
+    EXPECT_EQ(out[5], 0b0101'0101);
+    EXPECT_EQ(out[6], 0);
+}
+
+TEST(Cigi, ShortArticulatedPartControlMatchesTheIcdInBothOrders) {
+    for (const bool big : {true, false}) {
+        const Bytes bytes = big ? short_articulated_part([](auto v) { return be(v); })
+                                : short_articulated_part([](auto v) { return le(v); });
+        const bool swap = big ? needs_swap_from_big_endian() : !needs_swap_from_big_endian();
+        const auto a = decode_short_articulated_part_control(bytes, swap);
+        ASSERT_TRUE(a.has_value());
+        EXPECT_EQ(a->entity_id, 0x0102);
+        EXPECT_EQ(a->part_id_1, 1);
+        EXPECT_EQ(a->part_id_2, 2);
+        EXPECT_EQ(a->dof_select_1, DofSelect::yaw);
+        EXPECT_EQ(a->dof_select_2, DofSelect::pitch);
+        EXPECT_TRUE(a->part_enable_1);
+        EXPECT_FALSE(a->part_enable_2);
+        EXPECT_EQ(a->dof_1, 123.5F);
+        EXPECT_EQ(a->dof_2, -15.0F);
+        std::array<std::uint8_t, 16> out{};
+        ASSERT_EQ(encode(*a, out, swap), 16U);
+        EXPECT_EQ(Bytes(out.begin(), out.end()), bytes);
+    }
+    // DOF Select 7 is undefined (Table 13): either one rejects the packet.
+    for (const unsigned shift : {0U, 3U}) {
+        Bytes bytes = short_articulated_part([](auto v) { return be(v); });
+        bytes[6] = static_cast<std::uint8_t>(bytes[6] | (7U << shift));
+        EXPECT_FALSE(
+            decode_short_articulated_part_control(bytes, needs_swap_from_big_endian()).has_value());
+    }
+}
+
+TEST(Cigi, ArticulatedPartPacketsNeedTheirSize) {
+    std::array<std::uint8_t, 32> small{};
+    EXPECT_EQ(encode(ArticulatedPartControl{}, std::span(small).first(31)), 0U);
+    EXPECT_EQ(encode(ShortArticulatedPartControl{}, std::span(small).first(15)), 0U);
+    const Bytes full = articulated_part([](auto v) { return be(v); });
+    EXPECT_FALSE(decode_articulated_part_control(std::span(full).first(31), false).has_value());
+    const Bytes brief = short_articulated_part([](auto v) { return be(v); });
+    EXPECT_FALSE(
+        decode_short_articulated_part_control(std::span(brief).first(15), false).has_value());
+    // Each decoder takes its own packet only.
+    EXPECT_FALSE(decode_short_articulated_part_control(full, false).has_value());
+    EXPECT_FALSE(decode_articulated_part_control(brief, false).has_value());
+}
+
+}  // namespace
+}  // namespace fovea::cigi

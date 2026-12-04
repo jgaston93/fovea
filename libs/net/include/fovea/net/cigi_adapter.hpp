@@ -114,7 +114,10 @@ struct CigiAdapterOptions {
 // Counts since the adapter started. Read them on the network thread, or
 // after it stops.
 struct CigiAdapterStats {
-    std::uint64_t messages = 0;            // host messages applied
+    std::uint64_t messages = 0;                      // host messages applied
+    std::uint64_t articulations = 0;                 // articulated parts set (D-063)
+    std::uint64_t articulations_unknown_entity = 0;  // for an entity the IG doesn't have
+    std::uint64_t articulations_full = 0;  // an entity's parts all taken (kMaxArticulations)
     std::uint64_t rejected_messages = 0;   // malformed, or not starting with a valid IG Control
     std::uint64_t truncated_messages = 0;  // larger than the receive buffer
     std::uint64_t ignored_in_standby = 0;  // messages received in Reset/Standby
@@ -163,6 +166,10 @@ public:
 
 private:
     bool apply(std::span<const std::uint8_t> message, SceneSnapshot& scene, LocalTime received);
+    // Articulated Part Control and its short form (D-063).
+    void apply_articulation(const cigi::ArticulatedPartControl& p, SceneSnapshot& scene);
+    void apply_short_articulation(const cigi::ShortArticulatedPartControl& p, SceneSnapshot& scene);
+    Articulation* articulation(SceneSnapshot& scene, std::uint16_t entity, std::uint8_t part);
     void apply_entity(const cigi::EntityControl& e, SceneSnapshot& scene, LocalTime received);
     void apply_celestial(const cigi::CelestialSphereControl& c, EnvironmentState& e,
                          LocalTime received);

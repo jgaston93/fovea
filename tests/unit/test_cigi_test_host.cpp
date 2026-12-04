@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -361,6 +362,97 @@ TEST(TestHostSession, FliesFoveasAdapterOverLoopback) {
     const DVec3 sent = geodetic_to_ecef(flight.state().position);
     EXPECT_LT(glm::length(e->cur.ecef - sent), 2.0);
     EXPECT_EQ(adapter.stats().rejected_messages, 0U);
+}
+
+// [[articulation]] (D-063): entity 0's parts turning steadily.
+TEST(TestHostScript, ArticulationsTurnParts) {
+    const std::string head = R"([ig]
+address = "127.0.0.1"
+port = 8004
+[start]
+lat = 34.6
+lon = -86.8
+alt = 300.0
+[[segment]]
+kind = "hold"
+duration = 5.0
+)";
+    const auto r = parse_script(head + R"([[articulation]]
+part = 1
+dof = "yaw"
+rate_dps = 1548.0
+[[articulation]]
+part = 2
+dof = "pitch"
+rate_dps = -7200.0
+)",
+                                "s.toml");
+    ASSERT_TRUE(r.script.has_value()) << (r.errors.empty() ? "" : r.errors[0]);
+    ASSERT_EQ(r.script->articulations.size(), 2U);
+    EXPECT_EQ(r.script->articulations[0].part, 1);
+    EXPECT_EQ(r.script->articulations[0].dof, cigi::DofSelect::yaw);
+    EXPECT_EQ(r.script->articulations[0].rate_dps, 1548.0);
+    EXPECT_EQ(r.script->articulations[1].dof, cigi::DofSelect::pitch);
+    EXPECT_EQ(r.script->articulations[1].rate_dps, -7200.0);
+    for (const char* bad :
+         {"part = 256\ndof = \"yaw\"\nrate_dps = 1.0\n",
+          "part = 1\ndof = \"x_offset\"\nrate_dps = 1.0\n", "part = 1\ndof = \"yaw\"\n",
+          "part = 1\ndof = \"yaw\"\nrate_dps = 1.0\nspeed = 2\n"}) {
+        EXPECT_FALSE(parse_script(head + "[[articulation]]\n" + bad, "s.toml").script.has_value())
+            << bad;
+    }
+}
+
+// The host's turning part reaching Fovea's adapter: entity 0's part 1 at
+// an angle in [0, 360), moving at the rate between two reads.
+TEST(TestHostSession, TurnsAPartOverLoopback) {
+    auto scene = std::make_unique<SceneState>();
+    FrameStartRing frames;
+    CigiAdapterOptions ig_options;
+    ig_options.address = kLoopback;
+    CigiAdapter adapter(ig_options, &frames);
+    HostThread network(adapter, *scene);
+    network.start();
+    Session session({kLoopback, adapter.port()}, 0, kLoopback);
+    session.set_articulations({SpinningPart{1, cigi::DofSelect::yaw, 90.0}});
+    Segment hold;
+    hold.kind = Segment::Kind::hold;
+    hold.duration_s = 100.0;
+    Flight flight(start_at(0.0, 0.0), {hold}, false);
+    std::optional<double> first;
+    double first_t = 0.0;
+    double last_angle = 0.0;
+    double last_t = 0.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (std::uint64_t ig_frame = 0; ig_frame < 60; ++ig_frame) {
+        session.wait_until(now() + std::chrono::milliseconds(10));
+        const auto t = std::chrono::steady_clock::now();
+        (void)frames.try_push({ig_frame, t});
+        session.send_frame(flight.state(), t);
+        if (const EntityState* e = find_entity(scene->latest(), 0); e != nullptr) {
+            for (const Articulation& a : e->parts) {
+                if (a.part == 1) {
+                    const double s = std::chrono::duration<double>(t - t0).count();
+                    if (!first) {
+                        first = a.angles.yaw_deg;
+                        first_t = s;
+                    }
+                    last_angle = a.angles.yaw_deg;
+                    last_t = s;
+                    EXPECT_GE(a.angles.yaw_deg, 0.0);
+                    EXPECT_LT(a.angles.yaw_deg, 360.0);
+                    EXPECT_TRUE(a.enabled);
+                }
+            }
+        }
+    }
+    network.stop();
+    ASSERT_TRUE(first.has_value());
+    // 90 deg/s: the angle grew by the rate times the time between (within
+    // a frame or two each way; no wrap in under 4 s from a start under 90).
+    EXPECT_GT(last_t - first_t, 0.2);
+    EXPECT_NEAR(last_angle - *first, 90.0 * (last_t - first_t), 90.0 * 0.05);
+    EXPECT_EQ(adapter.stats().rejected_packets, 0U);
 }
 
 }  // namespace

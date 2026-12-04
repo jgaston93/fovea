@@ -286,7 +286,7 @@ ScriptResult parse_script(const std::string& text, const std::string& source) {
     }
     Reader r(source);
     Script s;
-    r.check_keys(root, {"ig", "host", "start", "flight", "segment"}, "the script");
+    r.check_keys(root, {"ig", "host", "start", "flight", "segment", "articulation"}, "the script");
     if (const auto* ig = r.table(root, "ig", true)) {
         r.check_keys(*ig, {"address", "port"}, "[ig]");
         if (const auto a = r.string(*ig, "address", "[ig]")) {
@@ -355,6 +355,40 @@ ScriptResult parse_script(const std::string& text, const std::string& source) {
         }
     } else {
         r.error(root.source(), "missing [[segment]]: the flight needs at least one");
+    }
+    if (const auto* n = root.get("articulation")) {
+        const auto* list = n->as_array();
+        if (list == nullptr || !list->is_array_of_tables()) {
+            r.error(n->source(),
+                    "'articulation' must be a list of tables: write each as [[articulation]]");
+        } else if (list->size() > kMaxArticulations) {
+            r.error(n->source(),
+                    "at most " + std::to_string(kMaxArticulations) + " [[articulation]] tables");
+        } else {
+            for (std::size_t i = 0; i < list->size(); ++i) {
+                const toml::table& t = *list->get(i)->as_table();
+                const std::string where = "articulation " + std::to_string(i + 1);
+                r.check_keys(t, {"part", "dof", "rate_dps"}, where);
+                SpinningPart a;
+                a.part = static_cast<std::uint8_t>(
+                    r.number(t, "part", where, 0.0, 255.0, std::nullopt).value_or(0.0));
+                if (const auto dof = r.string(t, "dof", where)) {
+                    if (*dof == "yaw") {
+                        a.dof = cigi::DofSelect::yaw;
+                    } else if (*dof == "pitch") {
+                        a.dof = cigi::DofSelect::pitch;
+                    } else if (*dof == "roll") {
+                        a.dof = cigi::DofSelect::roll;
+                    } else {
+                        r.error(t.get("dof")->source(),
+                                "'dof' in " + where + R"( must be "yaw", "pitch" or "roll")");
+                    }
+                }
+                a.rate_dps =
+                    r.number(t, "rate_dps", where, -36000.0, 36000.0, std::nullopt).value_or(0.0);
+                s.articulations.push_back(a);
+            }
+        }
     }
     result.errors = r.take_errors();
     if (result.errors.empty()) {

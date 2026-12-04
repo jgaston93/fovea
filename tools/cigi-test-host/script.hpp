@@ -42,6 +42,14 @@
 //   visibility = 300.0      # m, within it
 //   coverage = 100.0        # percent (clouds)
 //   enable = true           # false removes the layer
+//
+// Entity 0's articulated parts (D-063), each turning steadily, sent in
+// every message with entity 0 (Articulated Part Control):
+//
+//   [[articulation]]
+//   part = 1                # Articulated Part ID
+//   dof = "yaw"             # yaw, pitch or roll
+//   rate_dps = 1548.0       # deg/s (a main rotor at 258 rpm)
 
 #include <cstdint>
 #include <filesystem>
@@ -63,6 +71,13 @@ struct EnvironmentChange {
     bool empty() const { return !celestial && !atmosphere && weather.empty(); }
 };
 
+// A part of entity 0 turning steadily about one of its axes.
+struct SpinningPart {
+    std::uint8_t part = 0;
+    cigi::DofSelect dof = cigi::DofSelect::yaw;
+    double rate_dps = 0.0;
+};
+
 struct Script {
     std::uint32_t ig_address = 0;  // IPv4, host byte order
     std::uint16_t ig_port = 0;
@@ -73,7 +88,10 @@ struct Script {
     std::vector<Segment> segments;
     std::vector<EnvironmentChange> environment;  // one for each segment
     bool loop = true;
+    std::vector<SpinningPart> articulations;  // at most kMaxArticulations
 };
+
+inline constexpr std::size_t kMaxArticulations = 8;
 
 struct ScriptResult {
     std::optional<Script> script;     // set when there are no errors

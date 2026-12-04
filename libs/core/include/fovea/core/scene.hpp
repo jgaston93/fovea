@@ -40,10 +40,15 @@ struct Pose {
     LocalTime sample_t;
 };
 
-// An articulated part (a rotor, a gear leg), relative to its parent.
+// An articulated part (a rotor, a gear leg), relative to its model's rest
+// pose (D-063): shown or not, offset along and turned about the part's own
+// axes (CIGI's submodel axes: x forward, y right, z down), yaw, then pitch,
+// then roll. Kept until the host changes it or the entity goes.
 struct Articulation {
     std::uint8_t part = 0;
-    Euler angles;
+    bool enabled = true;  // drawn (the IG's default until the host says)
+    DVec3 offset_m{0.0};  // along x, y, z
+    Euler angles;         // degrees: yaw about z, pitch about y, roll about x
 };
 
 inline constexpr std::size_t kMaxArticulations = 8;

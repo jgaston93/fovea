@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 #include "fovea/core/scene.hpp"
@@ -90,7 +91,8 @@ void Session::send_frame(const FlightState& state, LocalTime t) {
     // celestial sphere, the atmosphere and six weather layers.
     std::array<std::uint8_t, cigi::kIgControlSize + cigi::kEntityControlSize +
                                  cigi::kCelestialSphereControlSize + cigi::kAtmosphereControlSize +
-                                 kMaxWeatherLayers * cigi::kWeatherControlSize>
+                                 kMaxWeatherLayers * cigi::kWeatherControlSize +
+                                 kMaxArticulations * cigi::kArticulatedPartControlSize>
         out{};
     std::size_t n = cigi::encode(ig, out, swap_);
     // Until the IG reports Operate, IG Control alone (ICD 2.8).
@@ -106,6 +108,31 @@ void Session::send_frame(const FlightState& state, LocalTime t) {
         e.pitch_deg = static_cast<float>(state.attitude.pitch_deg);
         e.roll_deg = static_cast<float>(state.attitude.roll_deg);
         n += cigi::encode(e, std::span(out).subspan(n), swap_);
+        const double since_s = std::chrono::duration<double>(t - start_).count();
+        for (const SpinningPart& part : articulations_) {
+            cigi::ArticulatedPartControl a;
+            a.entity_id = 0;
+            a.part_id = part.part;
+            a.part_enable = true;
+            double wrapped = std::fmod(part.rate_dps * since_s, 360.0);
+            wrapped += wrapped < 0.0 ? 360.0 : 0.0;
+            const auto angle = static_cast<float>(wrapped);
+            switch (part.dof) {
+                case cigi::DofSelect::pitch:
+                    a.pitch_enable = true;
+                    a.pitch_deg = angle;
+                    break;
+                case cigi::DofSelect::roll:
+                    a.roll_enable = true;
+                    a.roll_deg = angle;
+                    break;
+                default:
+                    a.yaw_enable = true;
+                    a.yaw_deg = angle;
+                    break;
+            }
+            n += cigi::encode(a, std::span(out).subspan(n), swap_);
+        }
         if (pending_.celestial) {
             n += cigi::encode(*pending_.celestial, std::span(out).subspan(n), swap_);
         }
@@ -121,6 +148,10 @@ void Session::send_frame(const FlightState& state, LocalTime t) {
         ++stats_.messages_sent;
         sent_[host_frame_ % sent_.size()] = t;
     }
+}
+
+void Session::set_articulations(const std::vector<SpinningPart>& parts) {
+    articulations_ = parts;
 }
 
 void Session::queue_environment(const EnvironmentChange& change) {
