@@ -220,6 +220,13 @@ struct EnvironmentConfig {
 // [[entity_model]] (D-059): a model drawn at an entity, in observer views
 // (D-057), as the database's models are drawn. Needs [terrain].
 inline constexpr std::size_t kMaxEntityModels = 8;
+// One of a model's articulated parts (D-063): the host's Articulated Part
+// ID, and the model's node it turns (with everything under it).
+struct EntityModelPart {
+    std::uint8_t id = 0;
+    std::string node;
+};
+
 struct EntityModelConfig {
     std::uint32_t entity = 0;  // the scene entity it's drawn at
     // A glTF binary (.glb, read by libs/models: metres, +Y up, +Z its front); a relative
@@ -228,6 +235,9 @@ struct EntityModelConfig {
     // Where the model's origin goes, from the entity's position, in its
     // body axes (x forward, y right, z down), metres.
     DVec3 offset_m{0.0};
+    // Its articulated parts (at most kMaxArticulations), by distinct ID and
+    // node; the rest of the model is drawn as one.
+    std::vector<EntityModelPart> parts;
 };
 
 struct DisplayConfig {

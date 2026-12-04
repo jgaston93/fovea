@@ -951,7 +951,7 @@ ConfigResult parse_display_config(std::string_view text, std::string_view source
             for (std::size_t i = 0; i < a->size(); ++i) {
                 const auto& t = *a->get(i)->as_table();
                 const std::string path = "entity_model[" + std::to_string(i) + "]";
-                p.check_keys(t, {"entity", "file", "offset_m"}, path);
+                p.check_keys(t, {"entity", "file", "offset_m", "parts"}, path);
                 EntityModelConfig m;
                 if (const auto* n = t.get("entity")) {
                     m.entity = static_cast<std::uint32_t>(
@@ -977,6 +977,47 @@ ConfigResult parse_display_config(std::string_view text, std::string_view source
                 if (const auto* n = t.get("offset_m")) {
                     if (auto v = number_fields<3>(p, *n, path + ".offset_m", {"x", "y", "z"})) {
                         m.offset_m = {(*v)[0], (*v)[1], (*v)[2]};
+                    }
+                }
+                if (const auto* n = t.get("parts")) {
+                    const toml::array* list = n->as_array();
+                    if (list == nullptr || (!list->empty() && !list->is_array_of_tables())) {
+                        p.error(n->source(), "'" + path +
+                                                 ".parts' must be a list of tables: "
+                                                 "[{ id = 1, node = \"main_rotor\" }, ...]");
+                    } else if (list->size() > kMaxArticulations) {
+                        p.error(n->source(), "'" + path + ".parts': at most " +
+                                                 std::to_string(kMaxArticulations));
+                    } else {
+                        for (std::size_t k = 0; k < list->size(); ++k) {
+                            const auto& pt = *list->get(k)->as_table();
+                            const std::string where = path + ".parts[" + std::to_string(k) + "]";
+                            p.check_keys(pt, {"id", "node"}, where);
+                            EntityModelPart part;
+                            if (const auto* id = p.required(pt, "id", where)) {
+                                part.id = static_cast<std::uint8_t>(
+                                    p.integer(*id, where + ".id", 0, 255).value_or(0));
+                            }
+                            if (const auto* node = p.required(pt, "node", where)) {
+                                part.node = p.string(*node, where + ".node").value_or("");
+                                if (part.node.empty()) {
+                                    p.error(node->source(),
+                                            "'" + where + ".node' must name a node of the model");
+                                }
+                            }
+                            for (const EntityModelPart& before : m.parts) {
+                                if (before.id == part.id) {
+                                    p.error(pt.source(), "'" + where + ".id' " +
+                                                             std::to_string(part.id) +
+                                                             " is another part's too");
+                                }
+                                if (!part.node.empty() && before.node == part.node) {
+                                    p.error(pt.source(), "'" + where + ".node' '" + part.node +
+                                                             "' is another part's too");
+                                }
+                            }
+                            m.parts.push_back(part);
+                        }
                     }
                 }
                 if (!config.terrain) {

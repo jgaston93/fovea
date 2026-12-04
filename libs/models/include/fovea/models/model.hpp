@@ -9,8 +9,9 @@
 //
 // A model is flattened: every mesh of its scene, through its nodes'
 // transforms, in the model's own frame, glTF's: metres, +Y up, +Z the
-// model's front, its ground line at y = 0. Articulated parts (milestone 9)
-// will keep their nodes.
+// model's front, its ground line at y = 0. Except its articulated parts
+// (D-063), when asked for by node name: each named node's subtree kept
+// apart (ModelPart), so it can be turned about its node's own axes.
 //
 // Each material names its Fovea material in its extras (in Blender, a custom
 // property): {"fovea_material": 12}, an ID from 0 to 255, as terrain
@@ -86,6 +87,21 @@ struct ModelPrimitive {
     std::uint32_t material = 0;  // into Model::materials
 };
 
+// An articulated part (D-063): a named node and everything under it, its
+// vertices relative to its pivot (the node's origin), in the model's axes;
+// drawn at rest at pivot + vertex. Its own axes, which an articulation turns
+// it about, are the node's at rest (its world transform's rotation, scale
+// taken out).
+struct ModelPart {
+    std::string node;
+    std::array<float, 3> pivot{};  // the node's origin, model frame
+    std::array<float, 9> axes{1, 0, 0, 0, 1,
+                              0, 0, 0, 1};  // its x, y, z in the model frame (columns)
+    float radius_m = 0.0F;                  // its farthest vertex from the pivot
+    std::uint32_t first_primitive = 0;
+    std::uint32_t primitive_count = 0;
+};
+
 struct Model {
     std::vector<ModelVertex> vertices;
     std::vector<std::uint32_t> indices;  // into vertices, three per triangle, counter-clockwise
@@ -93,8 +109,11 @@ struct Model {
     std::vector<ModelMaterial> materials;
     std::vector<ModelTexture> textures;
     std::vector<ModelImage> images;
-    std::array<float, 3> min{};  // bounds of the vertices
+    std::array<float, 3> min{};  // bounds of the vertices, at rest
     std::array<float, 3> max{};
+    // The parts asked for, in that order; their primitives come after the
+    // rest's, each part's together.
+    std::vector<ModelPart> parts;
 };
 
 // Limits past which a model is refused rather than read.
@@ -109,10 +128,12 @@ struct ModelResult {
     std::string error;  // why not, when there's no model
 };
 
-// A .glb in memory.
-ModelResult read_glb(std::span<const std::uint8_t> bytes);
+// A .glb in memory. `parts`: node names to keep apart (D-063): each must
+// name one node of the scene, none under another.
+ModelResult read_glb(std::span<const std::uint8_t> bytes, std::span<const std::string> parts = {});
 // A .glb file ("<file>: why" in the error).
-ModelResult read_model_file(const std::filesystem::path& file);
+ModelResult read_model_file(const std::filesystem::path& file,
+                            std::span<const std::string> parts = {});
 
 // A mip chain for an RGBA8 image (2 x 2 boxes, an odd edge folded into the
 // last box; colour averaged in linear light when `srgb`, alpha as is).

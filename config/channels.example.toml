@@ -125,6 +125,14 @@ frustum = { left = -30.0, right = 30.0, top = 17.0, bottom = -17.0 }
 # offset_m = { x = 0.0, y = 0.0, z = 3.3 }   # the model's origin from the
 #                                 # entity's point, its body axes (x forward,
 #                                 # y right, z down)
+# Its articulated parts (D-063), up to 8: the host's Articulated Part ID and
+# the model's node it turns, with everything under it. Each turns about its
+# node's own axes, read as the model's are (+Z forward, -X right, -Y down):
+# a part spinning about its node's vertical takes yaw (a main rotor); one
+# spinning about another axis is authored with its node turned so that it's
+# the node's vertical (a tail rotor's node rolled 90 degrees). Shown at rest
+# until the host sends it.
+# parts = [{ id = 1, node = "main_rotor" }, { id = 2, node = "tail_rotor" }]
 
 # A host program driving the scene (milestone 2): CIGI 3.3 over UDP. Leave
 # it out and nothing listens. The ports default to the usual CIGI pair

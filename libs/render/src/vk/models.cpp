@@ -180,6 +180,10 @@ ModelGpu::ModelGpu(const GpuContext& gpu, std::filesystem::path database_dir,
         // name outside the code page, and would lose every model with it.
         models_.back().name = "entity " + std::to_string(em.entity) + "'s model";
         models_.back().file = em.file;
+        for (const EntityModelPart& part : em.parts) {
+            models_.back().part_nodes.push_back(part.node);
+            models_.back().part_ids.push_back(part.id);
+        }
     }
     placed_.reserve(placements.size());
     for (const Placement& p : placements) {
@@ -450,7 +454,7 @@ std::optional<Model> ModelGpu::prepare(std::uint32_t m, std::string& problem) {
         problem = "model '" + name + "': not a valid name";
         return std::nullopt;
     }
-    ModelResult r = read_model_file(models_[m].file);
+    ModelResult r = read_model_file(models_[m].file, models_[m].part_nodes);
     if (!r.model) {
         problem = "model '" + name + "': " + r.error;
         return std::nullopt;
@@ -633,7 +637,24 @@ void ModelGpu::stage_and_record(VkCommandBuffer cmd, VkBuffer staging, std::uint
     const DVec3 lo(m.min[0], m.min[1], m.min[2]);
     const DVec3 hi(m.max[0], m.max[1], m.max[2]);
     e.centre = (lo + hi) * 0.5;
-    e.radius_m = glm::length(hi - lo) * 0.5 + 0.01;  // and float rounding
+    e.radius_m = glm::length(hi - lo) * 0.5;
+    // Turned any way about its pivot, a part stays within its radius of it.
+    e.parts.clear();
+    for (std::size_t i = 0; i < m.parts.size(); ++i) {
+        const ModelPart& mp = m.parts[i];
+        Part part;
+        part.id = e.part_ids.at(i);
+        part.first_primitive = mp.first_primitive;
+        part.primitive_count = mp.primitive_count;
+        part.pivot = DVec3(mp.pivot[0], mp.pivot[1], mp.pivot[2]);
+        part.axes = DMat3(DVec3(mp.axes[0], mp.axes[1], mp.axes[2]),
+                          DVec3(mp.axes[3], mp.axes[4], mp.axes[5]),
+                          DVec3(mp.axes[6], mp.axes[7], mp.axes[8]));
+        e.parts.push_back(part);
+        e.radius_m = std::max(
+            e.radius_m, glm::length(part.pivot - e.centre) + static_cast<double>(mp.radius_m));
+    }
+    e.radius_m += 0.01;  // and float rounding
 }
 
 void ModelGpu::arrived(std::uint32_t m) {
@@ -669,11 +690,69 @@ std::size_t ModelGpu::place_entities(std::span<Placed> out) const {
                 continue;
             }
             const DMat3 body = glm::mat3_cast(p.to_ecef);
-            out[n++] = {a.model, p.ecef + body * a.offset_m, body * kGltfToBody};
+            out[n++] = {a.model, p.ecef + body * a.offset_m, body * kGltfToBody, &p};
             break;
         }
     }
     return n;
+}
+
+double ModelGpu::part_reach(const Placed& p) {
+    double reach = 0.0;
+    if (p.pose != nullptr) {
+        for (const Articulation& a : p.pose->parts) {
+            reach = std::max(reach, glm::length(a.offset_m));
+        }
+    }
+    return reach;
+}
+
+void ModelGpu::add_draws(const Placed& p, const Entry& e, const DVec3& offset, std::uint32_t base,
+                         void* records_out, VkDrawIndexedIndirectCommand* commands,
+                         std::uint32_t& n) {
+    auto* records = static_cast<ModelDraw*>(records_out);
+    const auto draw = [&](const DMat3& rotation, const DVec3& at, std::uint32_t first,
+                          std::uint32_t count) {
+        ModelDraw d;
+        for (int r = 0; r < 3; ++r) {
+            d.rows[static_cast<std::size_t>(r)] = {
+                static_cast<float>(rotation[0][r]), static_cast<float>(rotation[1][r]),
+                static_cast<float>(rotation[2][r]), static_cast<float>(at[r])};
+        }
+        for (std::uint32_t i = first; i < first + count; ++i) {
+            const Primitive& prim = e.primitives[i];
+            d.material = prim.material;
+            records[n] = d;
+            commands[n] = {prim.index_count, 1, prim.first_index, e.vertex_offset, base + n};
+            ++n;
+        }
+    };
+    const auto rest = static_cast<std::uint32_t>(e.parts.empty() ? e.primitives.size()
+                                                                 : e.parts.front().first_primitive);
+    draw(p.rotation, offset, 0, rest);
+    for (const Part& part : e.parts) {
+        const Articulation* a = nullptr;
+        if (p.pose != nullptr) {
+            for (const Articulation& candidate : p.pose->parts) {
+                if (candidate.part == part.id) {
+                    a = &candidate;
+                    break;
+                }
+            }
+        }
+        if (a != nullptr && !a->enabled) {
+            continue;  // hidden (Articulated Part Enable)
+        }
+        DMat3 turn(1.0);
+        DVec3 shift(0.0);
+        if (a != nullptr) {
+            const PartMotion m = part_motion(part.axes, *a);
+            turn = m.turn;
+            shift = m.shift;
+        }
+        draw(p.rotation * turn, offset + p.rotation * (part.pivot + shift), part.first_primitive,
+             part.primitive_count);
+    }
 }
 
 std::uint32_t ModelGpu::record(VkCommandBuffer cmd, std::uint32_t slot, std::uint32_t output,
@@ -701,25 +780,15 @@ std::uint32_t ModelGpu::record(VkCommandBuffer cmd, std::uint32_t slot, std::uin
             continue;
         }
         const DVec3 offset = p.origin_ecef - view.eye_ecef;
-        if (!sphere_visible(view.ecef_to_clip, offset + p.rotation * e.centre, e.radius_m)) {
+        if (!sphere_visible(view.ecef_to_clip, offset + p.rotation * e.centre,
+                            e.radius_m + part_reach(p))) {
             continue;
         }
         if (n + e.primitives.size() > kMaxModelDraws) {
             ++dropped;
             continue;
         }
-        ModelDraw d;
-        for (int r = 0; r < 3; ++r) {
-            d.rows[static_cast<std::size_t>(r)] = {
-                static_cast<float>(p.rotation[0][r]), static_cast<float>(p.rotation[1][r]),
-                static_cast<float>(p.rotation[2][r]), static_cast<float>(offset[r])};
-        }
-        for (const Primitive& prim : e.primitives) {
-            d.material = prim.material;
-            records[n] = d;
-            commands[n] = {prim.index_count, 1, prim.first_index, e.vertex_offset, base + n};
-            ++n;
-        }
+        add_draws(p, e, offset, base, records, commands, n);
         ++placements;
     }
     if (n == 0) {
@@ -779,7 +848,7 @@ void ModelGpu::record_shadow(VkCommandBuffer cmd, std::uint32_t slot, std::uint3
         }
         const DVec3 offset = p.origin_ecef - view.eye_ecef;
         const glm::dvec4 c = m * glm::dvec4(offset + p.rotation * e.centre, 1.0);
-        const double r = e.radius_m;
+        const double r = e.radius_m + part_reach(p);
         // Toward the light (z under 0) casters still count: clamped onto
         // the box.
         if (std::abs(c.x) > 1.0 + r * sx || std::abs(c.y) > 1.0 + r * sy || c.z > 1.0 + r * sz) {
@@ -789,18 +858,7 @@ void ModelGpu::record_shadow(VkCommandBuffer cmd, std::uint32_t slot, std::uint3
             ++dropped;
             continue;
         }
-        ModelDraw d;
-        for (int row = 0; row < 3; ++row) {
-            d.rows[static_cast<std::size_t>(row)] = {
-                static_cast<float>(p.rotation[0][row]), static_cast<float>(p.rotation[1][row]),
-                static_cast<float>(p.rotation[2][row]), static_cast<float>(offset[row])};
-        }
-        for (const Primitive& prim : e.primitives) {
-            d.material = prim.material;
-            records[n] = d;
-            commands[n] = {prim.index_count, 1, prim.first_index, e.vertex_offset, base + n};
-            ++n;
-        }
+        add_draws(p, e, offset, base, records, commands, n);
     }
     if (n == 0) {
         return;

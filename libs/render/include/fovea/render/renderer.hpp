@@ -143,7 +143,20 @@ struct EntityPose {
     EntityId entity = 0;
     DVec3 ecef{0.0};
     DQuat to_ecef{1.0, 0.0, 0.0, 0.0};
+    FixedArray<Articulation, kMaxArticulations> parts;  // the host's (D-063)
 };
+
+// An articulated part's motion (D-063) in its model's frame (glTF's: +X
+// left, +Y up, +Z front): turned about its pivot by `turn`, its pivot moved
+// by `shift`. `axes`: the part's own axes in the model frame (its node's),
+// read as CIGI's submodel axes the way the model's are its body axes: x
+// forward its +Z, y right its -X, z down its -Y. Yaw about z, then pitch
+// about y, then roll about x (ICD 4.1.6, pp. 73-74), and offsets along them.
+struct PartMotion {
+    DMat3 turn{1.0};
+    DVec3 shift{0.0};
+};
+PartMotion part_motion(const DMat3& axes, const Articulation& a);
 
 // The poses of the models' entities that are active in `snapshot`, at `at`
 // (pose_at), into `out` (as many as fit); how many. No allocation.

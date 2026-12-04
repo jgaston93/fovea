@@ -462,6 +462,12 @@ TEST(RideEntities, EntityPosesAreTheModelledActiveOnes) {
     auto snapshot = std::make_unique<SceneSnapshot>();
     EntityState a = entity_at(s, 10.0, 0.0, 30.0, {45.0, 0.0, 0.0});
     a.id = 2;
+    Articulation rotor;  // the host's (D-063), carried with the pose
+    rotor.part = 1;
+    rotor.enabled = false;
+    rotor.offset_m = DVec3(0.5, 0.0, 0.0);
+    rotor.angles = Euler{123.0, 0.0, 0.0};
+    ASSERT_TRUE(a.parts.push_back(rotor));
     EntityState b = entity_at(s, -20.0, 5.0, 10.0, {});
     b.id = 5;
     EntityState c = entity_at(s, 0.0, 0.0, 0.0, {});
@@ -470,10 +476,10 @@ TEST(RideEntities, EntityPosesAreTheModelledActiveOnes) {
     ASSERT_TRUE(snapshot->entities.push_back(a));
     ASSERT_TRUE(snapshot->entities.push_back(b));
     ASSERT_TRUE(snapshot->entities.push_back(c));
-    const std::vector<EntityModelConfig> models{{5, "b.glb", DVec3(0.0)},
-                                                {9, "c.glb", DVec3(0.0)},  // inactive
-                                                {4, "d.glb", DVec3(0.0)},  // none
-                                                {2, "a.glb", DVec3(0.0)}};
+    const std::vector<EntityModelConfig> models{{5, "b.glb", DVec3(0.0), {}},
+                                                {9, "c.glb", DVec3(0.0), {}},  // inactive
+                                                {4, "d.glb", DVec3(0.0), {}},  // none
+                                                {2, "a.glb", DVec3(0.0), {}}};
     std::array<EntityPose, 4> out;
     ASSERT_EQ(entity_poses(*snapshot, LocalTime{}, models, out), 2U);
     EXPECT_EQ(out[0].entity, 5U);
@@ -481,6 +487,12 @@ TEST(RideEntities, EntityPosesAreTheModelledActiveOnes) {
     EXPECT_EQ(out[1].entity, 2U);
     EXPECT_EQ(out[1].ecef, a.cur.ecef);
     EXPECT_EQ(out[1].to_ecef, a.cur.orientation);
+    ASSERT_EQ(out[1].parts.size(), 1U);
+    EXPECT_EQ(out[1].parts[0].part, 1);
+    EXPECT_FALSE(out[1].parts[0].enabled);
+    EXPECT_EQ(out[1].parts[0].offset_m, rotor.offset_m);
+    EXPECT_EQ(out[1].parts[0].angles.yaw_deg, 123.0);
+    EXPECT_TRUE(out[0].parts.empty());
     EXPECT_EQ(entity_poses(*snapshot, LocalTime{}, models, std::span(out.data(), 1)), 1U);
     const test::AllocationCounter counter;
     for (int i = 0; i < 100; ++i) {
@@ -501,6 +513,55 @@ TEST(RideEntities, AllocatesNothing) {
         ride_entities(rig, *snapshot, out, LocalTime{});
     }
     EXPECT_EQ(counter.count(), 0U);
+}
+
+// An articulated part's motion (D-063), against the ICD's order worked by
+// hand: yaw about the part's z (down), then pitch about its y, then roll
+// about its x; CIGI's x forward is glTF's +Z, y right its -X, z down its -Y.
+TEST(PartMotion, TurnsAboutThePartsOwnAxesInTheIcdsOrder) {
+    const auto near = [](const DVec3& a, const DVec3& b) { return glm::length(a - b) < 1e-12; };
+    const DVec3 front(0.0, 0.0, 1.0);  // glTF: the part's x, forward
+    const DVec3 left(1.0, 0.0, 0.0);
+    const DVec3 up(0.0, 1.0, 0.0);
+    Articulation a;
+    // Yaw 90: forward turns to the right (glTF -X), as a heading would.
+    a.angles = Euler{90.0, 0.0, 0.0};
+    PartMotion m = part_motion(DMat3(1.0), a);
+    EXPECT_TRUE(near(m.turn * front, -left));
+    EXPECT_TRUE(near(m.turn * up, up));  // about the vertical
+    // Yaw 90 then pitch 30: forward is right and 30 degrees up.
+    a.angles = Euler{90.0, 30.0, 0.0};
+    m = part_motion(DMat3(1.0), a);
+    const double c = std::cos(glm::radians(30.0));
+    const double s = std::sin(glm::radians(30.0));
+    EXPECT_TRUE(near(m.turn * front, DVec3(-c, s, 0.0)));
+    // Roll 90: right (glTF -X) turns down (glTF -Y); forward stays.
+    a.angles = Euler{0.0, 0.0, 90.0};
+    m = part_motion(DMat3(1.0), a);
+    EXPECT_TRUE(near(m.turn * -left, -up));
+    EXPECT_TRUE(near(m.turn * front, front));
+    // Offsets along x, y, z: forward, right, down.
+    a.angles = Euler{};
+    a.offset_m = DVec3(1.0, 2.0, 3.0);
+    m = part_motion(DMat3(1.0), a);
+    EXPECT_TRUE(near(m.shift, DVec3(-2.0, -3.0, 1.0)));
+
+    // A tail rotor: its node rolled 90 degrees about the model's front, so
+    // its vertical (glTF +Y) points the model's left (+X), its down the
+    // model's right. Its yaw turns it about that, its own axis, not the
+    // model's vertical.
+    const DMat3 rolled(DVec3(0.0, -1.0, 0.0), DVec3(1.0, 0.0, 0.0), DVec3(0.0, 0.0, 1.0));
+    a.offset_m = DVec3(0.0);
+    a.angles = Euler{90.0, 0.0, 0.0};
+    m = part_motion(rolled, a);
+    EXPECT_TRUE(near(m.turn * left, left));  // the axis stays
+    // Its right (CIGI y, the node's -X) is the model's up; yaw 90 turns
+    // forward to it.
+    EXPECT_TRUE(near(m.turn * front, up));
+    EXPECT_NEAR(glm::determinant(m.turn), 1.0, 1e-12);
+    a.angles = Euler{};
+    a.offset_m = DVec3(0.0, 0.0, 1.0);  // down along its own z: the model's right
+    EXPECT_TRUE(near(part_motion(rolled, a).shift, -left));
 }
 
 }  // namespace

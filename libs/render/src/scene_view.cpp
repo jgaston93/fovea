@@ -210,6 +210,17 @@ std::size_t ride_entities(const ViewRig& rig, const SceneSnapshot& snapshot,
     return below;
 }
 
+PartMotion part_motion(const DMat3& axes, const Articulation& a) {
+    // CIGI's submodel axes in the node's (glTF) frame, as columns.
+    const DMat3 cigi_to_node(DVec3(0.0, 0.0, 1.0), DVec3(-1.0, 0.0, 0.0), DVec3(0.0, -1.0, 0.0));
+    const DMat3 turn_cigi = glm::mat3_cast(body_to_ned(a.angles));  // yaw, pitch, roll
+    const DMat3 to_model = axes * cigi_to_node;
+    PartMotion m;
+    m.turn = to_model * turn_cigi * glm::transpose(to_model);
+    m.shift = to_model * a.offset_m;
+    return m;
+}
+
 std::size_t entity_poses(const SceneSnapshot& snapshot, LocalTime at,
                          std::span<const EntityModelConfig> models, std::span<EntityPose> out) {
     std::size_t n = 0;
@@ -222,7 +233,8 @@ std::size_t entity_poses(const SceneSnapshot& snapshot, LocalTime at,
             continue;
         }
         const Pose p = pose_at(*e, at, snapshot.smoothing_allowed);
-        out[n++] = {m.entity, p.ecef, p.orientation};
+        out[n] = {m.entity, p.ecef, p.orientation, e->parts};
+        ++n;
     }
     return n;
 }

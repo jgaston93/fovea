@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -637,7 +638,7 @@ TEST(TerrainRender, AnEntitysModelStandsWhereItsPoseAndOffsetPutItInObserverView
     constexpr std::uint32_t kSize = 256;
     RENDERER_OR_SKIP(r, kSize, kSize);
     TerrainOptions options;
-    options.entity_models = {{7, file, DVec3(0.0, 10.0, 2.0)}};
+    options.entity_models = {{7, file, DVec3(0.0, 10.0, 2.0), {}}};
     const TerrainLoad load = r->load_terrain(open_db(dir), options);
     EXPECT_EQ(load.models, 1U);
     EXPECT_TRUE(load.problems.empty()) << load.problems[0];
@@ -645,8 +646,8 @@ TEST(TerrainRender, AnEntitysModelStandsWhereItsPoseAndOffsetPutItInObserverView
     const Geodetic at{lat0, lon0, 122.0};
     const Geodetic elsewhere{lat0 + 0.0002, lon0, 122.0};  // about 22 m north
     const std::array<EntityPose, 2> poses{
-        EntityPose{3, geodetic_to_ecef(elsewhere), body_to_ecef(elsewhere, Euler{})},
-        EntityPose{7, geodetic_to_ecef(at), body_to_ecef(at, Euler{90.0, 0.0, 0.0})}};
+        EntityPose{3, geodetic_to_ecef(elsewhere), body_to_ecef(elsewhere, Euler{}), {}},
+        EntityPose{7, geodetic_to_ecef(at), body_to_ecef(at, Euler{90.0, 0.0, 0.0}), {}}};
     r->set_entity_poses(poses);
     SceneView v = view_at({lat0, lon0, 120.0}, 120.0, -90.0);
     v.shows_entity_models = true;
@@ -705,6 +706,103 @@ TEST(TerrainRender, AnEntitysModelStandsWhereItsPoseAndOffsetPutItInObserverView
     r->set_entity_poses({});
     (void)settle(*r, {v});
     EXPECT_EQ(r->terrain_stats().placements_drawn, 0U);
+}
+
+// D-063: an entity's articulated part, turned as the host says. A red
+// blade 1 m wide and 6 m long on a part node 2 m left of the model's
+// origin, reaching from 1 m to 7 m ahead of the node; the entity heading
+// north. At rest (no articulation yet) it points north from there; yawed
+// 90 degrees about the node, east (a part's yaw turns its front to its
+// right, seen from above, clockwise); hidden (Articulated Part Enable
+// off), it isn't drawn.
+TEST(TerrainRender, AnEntitysPartTurnsAsTheHostSays) {
+    double lat0 = 0.0;
+    double lon0 = 0.0;
+    Spec s = flat_grey(&lat0, &lon0);
+    const fs::path dir = write_db("entity-part", s);
+    const fs::path file = dir / "entity-blade.glb";
+    {
+        test::GlbSpec g = test::glb_box(0.5F, 0.2F, 3.0F);
+        g.base_colour = {1.0F, 0.0F, 0.0F, 1.0F};
+        g.extras = R"({"fovea_material": 1})";
+        g.scene_nodes = "[0]";
+        g.nodes = R"({"name":"rotor","translation":[2,0,0],"children":[1]},)"
+                  R"({"translation":[0,0,4],"mesh":0})";
+        const auto glb = test::make_glb(g);
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(glb.data()),
+                  static_cast<std::streamsize>(glb.size()));
+    }
+    constexpr std::uint32_t kSize = 256;
+    RENDERER_OR_SKIP(r, kSize, kSize);
+    TerrainOptions options;
+    options.entity_models = {{7, file, DVec3(0.0, 0.0, 2.0), {{1, "rotor"}}}};
+    const TerrainLoad load = r->load_terrain(open_db(dir), options);
+    EXPECT_TRUE(load.problems.empty()) << load.problems[0];
+    const Geodetic at{lat0, lon0, 122.0};
+    EntityPose pose{7, geodetic_to_ecef(at), body_to_ecef(at, Euler{}), {}};
+    SceneView v = view_at({lat0, lon0, 120.0}, 120.0, -90.0);
+    v.shows_entity_models = true;
+    const DVec3 base = geodetic_to_ecef({lat0, lon0, 120.0});
+    const DMat3 ned = ned_to_ecef(lat0, lon0);
+    // The red pixels' centre, against where the blade's middle (4 m out)
+    // projects, north or east.
+    const auto red_centre = [&](const std::vector<std::uint8_t>& px) {
+        double x = 0.0;
+        double y = 0.0;
+        int n = 0;
+        glm::ivec2 lo(static_cast<int>(kSize));
+        glm::ivec2 hi(-1);
+        for (int j = 0; j < static_cast<int>(kSize); ++j) {
+            for (int i = 0; i < static_cast<int>(kSize); ++i) {
+                if (is_red(px, kSize, i, j)) {
+                    x += i + 0.5;
+                    y += j + 0.5;
+                    ++n;
+                    lo = glm::min(lo, glm::ivec2(i, j));
+                    hi = glm::max(hi, glm::ivec2(i, j));
+                }
+            }
+        }
+        // Its centre, how many, and its extent across and down the image.
+        return std::tuple{glm::dvec2(x / std::max(n, 1), y / std::max(n, 1)), n, hi - lo};
+    };
+    const auto expected = [&](double north, double east) {
+        return project(v, ecef_to_geodetic(base + ned * DVec3(north, east, -0.1)), kSize, kSize);
+    };
+
+    r->set_entity_poses(std::span(&pose, 1));
+    settle_models(*r, {v}, 1);
+    EXPECT_EQ(r->terrain_stats().placements_drawn, 1U);
+    EXPECT_TRUE(r->terrain_problems().empty()) << r->terrain_problems()[0];
+    auto [rest, rest_n, rest_size] = red_centre(r->read_back_rgba(0));
+    ASSERT_GT(rest_n, 0) << "no blade drawn";
+    EXPECT_LT(glm::length(rest - expected(4.0, -2.0)), 1.5);
+    EXPECT_GT(rest_size.y, 2 * rest_size.x);  // lengthwise north-south
+
+    Articulation turned;
+    turned.part = 1;
+    turned.angles = Euler{90.0, 0.0, 0.0};
+    ASSERT_TRUE(pose.parts.push_back(turned));
+    r->set_entity_poses(std::span(&pose, 1));
+    (void)settle(*r, {v});
+    auto [east, east_n, east_size] = red_centre(r->read_back_rgba(0));
+    ASSERT_GT(east_n, 0);
+    EXPECT_LT(glm::length(east - expected(0.0, 2.0)), 1.5);
+    EXPECT_GT(east_size.x, 2 * east_size.y);  // lengthwise east-west
+
+    // Another part's articulation doesn't move it; its own, hidden, hides it.
+    pose.parts[0].part = 2;
+    r->set_entity_poses(std::span(&pose, 1));
+    (void)settle(*r, {v});
+    EXPECT_LT(glm::length(std::get<0>(red_centre(r->read_back_rgba(0))) - expected(4.0, -2.0)),
+              1.5);
+    pose.parts[0].part = 1;
+    pose.parts[0].enabled = false;
+    r->set_entity_poses(std::span(&pose, 1));
+    (void)settle(*r, {v});
+    EXPECT_EQ(std::get<1>(red_centre(r->read_back_rgba(0))), 0) << "a hidden part drawn";
+    EXPECT_EQ(r->validation_messages(), 0U);
 }
 
 // How much of a pixel's colour is `to` rather than `from`, along the line

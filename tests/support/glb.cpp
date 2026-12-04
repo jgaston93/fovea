@@ -104,8 +104,10 @@ std::vector<std::uint8_t> make_glb(const GlbSpec& s) {
     }
     buffer += "}";
     std::string json = "{\"asset\":{\"version\":\"2.0\"}," + s.top +
-                       "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{" + s.node +
-                       "\"mesh\":0}],\"meshes\":[{\"name\":\"box\",\"primitives\":[" + prim +
+                       "\"scene\":0,\"scenes\":[{\"nodes\":" +
+                       (s.nodes.empty() ? std::string("[0]") : s.scene_nodes) + "}],\"nodes\":[" +
+                       (s.nodes.empty() ? "{" + s.node + "\"mesh\":0}" : s.nodes) +
+                       "],\"meshes\":[{\"name\":\"box\",\"primitives\":[" + prim +
                        "]}],\"materials\":[" + material + "]" + images + ",\"buffers\":[" + buffer +
                        "],\"bufferViews\":[" + views + "],\"accessors\":[" + accessors + "]}";
     while (json.size() % 4 != 0) {
