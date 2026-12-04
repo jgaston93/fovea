@@ -17,7 +17,8 @@
 // Entities' models (D-059) are loaded the same way, from their own files,
 // and drawn where the render thread last put their entities
 // (set_entity_poses), in observer views only (SceneView::shows_entity_models)
-// and their shadow maps.
+// and their shadow maps; their articulated parts (D-063) each turned as the
+// host last said.
 
 #include <volk.h>
 
@@ -124,22 +125,34 @@ private:
         std::uint32_t index_count = 0;
         std::uint32_t material = 0;  // in the shared materials
     };
+    // An articulated part (D-063): its primitives, and how it's turned.
+    struct Part {
+        std::uint8_t id = 0;  // the host's Articulated Part ID
+        std::uint32_t first_primitive = 0;
+        std::uint32_t primitive_count = 0;
+        DVec3 pivot{0.0};  // model frame; its vertices are about it
+        DMat3 axes{1.0};   // its axes in the model frame
+    };
     // Written by the paging thread before the hand-over, read by the render
     // thread after it.
     struct Entry {
         std::string name;
         std::filesystem::path file;  // where it's read from
         std::int32_t vertex_offset = 0;
-        std::vector<Primitive> primitives;
-        DVec3 centre{0.0};  // a sphere around it, in its own frame
+        std::vector<Primitive> primitives;  // the rest, then each part's
+        std::vector<Part> parts;
+        std::vector<std::string> part_nodes;  // asked of the model (config)
+        std::vector<std::uint8_t> part_ids;   // likewise, the IDs they answer to
+        DVec3 centre{0.0};                    // a sphere around it, in its own frame
         double radius_m = 0.0;
         std::vector<std::uint32_t> images;  // its slots in the image array
         bool ready = false;                 // render thread: arrived
     };
     struct Placed {
         std::uint32_t model = 0;
-        DVec3 origin_ecef{0.0};  // its ground line's point
-        DMat3 rotation{1.0};     // its frame (glTF's) to ECEF
+        DVec3 origin_ecef{0.0};            // its ground line's point
+        DMat3 rotation{1.0};               // its frame (glTF's) to ECEF
+        const EntityPose* pose = nullptr;  // an entity's: its parts' angles
     };
     struct Attached {  // an entity's model (D-059)
         std::uint32_t model = 0;
@@ -150,6 +163,13 @@ private:
     // The entities' models placed where their poses say, appended to
     // `out` (no allocation: `out` has room for kMaxEntityModels).
     std::size_t place_entities(std::span<Placed> out) const;
+    // One placement's draws into records[n], commands[n] on (n advanced),
+    // relative to the eye at `offset`; its parts turned, hidden ones left
+    // out. The caller has checked there's room for all its primitives.
+    static void add_draws(const Placed& p, const Entry& e, const DVec3& offset, std::uint32_t base,
+                          void* records, VkDrawIndexedIndirectCommand* commands, std::uint32_t& n);
+    // How far a placement's parts are offset at most (its sphere grows by it).
+    static double part_reach(const Placed& p);
 
     Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool host) const;
     void destroy(Buffer& b) const;

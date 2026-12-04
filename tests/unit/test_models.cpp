@@ -340,5 +340,111 @@ TEST(Models, ReadsFilesAndNamesThemInErrors) {
     std::filesystem::remove_all(dir);
 }
 
+// A body, and a rotor node (moved, turned 90 degrees about glTF's z,
+// scaled 2) with its mesh on a child 1 m along its z.
+Spec with_rotor() {
+    Spec s = test::glb_box(0.5F, 1.0F, 2.0F);
+    s.scene_nodes = "[0,1]";
+    s.nodes = R"({"name":"body","mesh":0},)"
+              R"({"name":"rotor","translation":[1,3,0],"rotation":[0,0,0.70710678,0.70710678],)"
+              R"("scale":[2,2,2],"children":[2]},)"
+              R"({"translation":[0,0,1],"mesh":0})";
+    return s;
+}
+
+// Articulated parts (D-063): a named node's subtree kept apart, after the
+// rest, its vertices about its pivot; its axes the node's, scale taken
+// out; drawn at rest, it's where the flattened model has it.
+TEST(Models, KeepsANamedNodeApartAsAPart) {
+    const auto bytes = make_glb(with_rotor());
+    const ModelResult flat = read_glb(bytes);
+    const std::vector<std::string> names{"rotor"};
+    const ModelResult r = read_glb(bytes, names);
+    ASSERT_TRUE(flat.model.has_value()) << flat.error;
+    ASSERT_TRUE(r.model.has_value()) << r.error;
+    const Model& f = *flat.model;
+    const Model& m = *r.model;
+    ASSERT_EQ(m.parts.size(), 1U);
+    const ModelPart& part = m.parts[0];
+    EXPECT_EQ(part.node, "rotor");
+    EXPECT_EQ(part.first_primitive, 1U);
+    EXPECT_EQ(part.primitive_count, 1U);
+    ASSERT_EQ(m.primitives.size(), 2U);
+    EXPECT_FLOAT_EQ(part.pivot[0], 1.0F);
+    EXPECT_FLOAT_EQ(part.pivot[1], 3.0F);
+    EXPECT_FLOAT_EQ(part.pivot[2], 0.0F);
+    // 90 degrees about z: its x is the model's y, its y the model's -x.
+    const std::array<float, 9> axes{0, 1, 0, -1, 0, 0, 0, 0, 1};
+    for (std::size_t i = 0; i < 9; ++i) {
+        EXPECT_NEAR(part.axes[i], axes[i], 1e-6F) << i;
+    }
+    // The same vertices as flattened, less the pivot; the same bounds.
+    ASSERT_EQ(m.vertices.size(), f.vertices.size());
+    const std::uint32_t first = m.indices[m.primitives[1].first_index];
+    float farthest = 0.0F;
+    for (std::size_t v = 0; v < m.vertices.size(); ++v) {
+        const bool in_part = v >= first;
+        for (std::size_t a = 0; a < 3; ++a) {
+            EXPECT_NEAR(m.vertices[v].position[a] + (in_part ? part.pivot[a] : 0.0F),
+                        f.vertices[v].position[a], 1e-5F);
+            EXPECT_NEAR(m.vertices[v].normal[a], f.vertices[v].normal[a], 1e-6F);
+        }
+        if (in_part) {
+            const auto& p = m.vertices[v].position;
+            farthest = std::max(farthest, std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]));
+        }
+    }
+    EXPECT_FLOAT_EQ(part.radius_m, farthest);
+    for (std::size_t a = 0; a < 3; ++a) {
+        EXPECT_NEAR(m.min[a], f.min[a], 1e-5F);
+        EXPECT_NEAR(m.max[a], f.max[a], 1e-5F);
+    }
+}
+
+TEST(Models, RefusesPartsItCantKeepApart) {
+    const auto refused = [](const Spec& s, std::vector<std::string> names, std::string_view why) {
+        const ModelResult r = read_glb(make_glb(s), names);
+        EXPECT_FALSE(r.model.has_value()) << why;
+        EXPECT_NE(r.error.find(why), std::string::npos) << r.error;
+    };
+    refused(with_rotor(), {"tail"}, "has no node named 'tail'");
+    refused(with_rotor(), {"rotor", "rotor"}, "asked for twice");
+    Spec mirrored = with_rotor();
+    mirrored.nodes = R"({"name":"body","mesh":0},{"name":"rotor","scale":[-1,1,1],)"
+                     R"("children":[2]},{"mesh":0})";
+    refused(mirrored, {"rotor"}, "mirrors it");
+    Spec twice = with_rotor();
+    twice.nodes = R"({"name":"rotor","mesh":0},{"name":"rotor","children":[2]},{"mesh":0})";
+    refused(twice, {"rotor"}, "two nodes are named 'rotor'");
+    Spec nested = with_rotor();
+    nested.nodes = R"({"name":"body","mesh":0},{"name":"rotor","children":[2]},)"
+                   R"({"name":"blade","mesh":0})";
+    refused(nested, {"rotor", "blade"}, "'blade' is under node 'rotor'");
+    Spec outside = with_rotor();
+    outside.scene_nodes = "[0]";
+    refused(outside, {"rotor"}, "isn't in the scene");
+    Spec flat = with_rotor();
+    flat.nodes = R"({"name":"body","mesh":0},{"name":"rotor","scale":[1,0,1],"children":[2]},)"
+                 R"({"mesh":0})";
+    refused(flat, {"rotor"}, "degenerate");
+    Spec thin = with_rotor();
+    thin.nodes = R"({"name":"body","mesh":0},{"name":"rotor","scale":[1,1,0],"children":[2]},)"
+                 R"({"mesh":0})";
+    refused(thin, {"rotor"}, "degenerate");
+    // Turned 45 degrees under a parent stretched along y: its axes skewed.
+    Spec sheared = with_rotor();
+    sheared.scene_nodes = "[0,3]";
+    sheared.nodes = R"({"name":"body","mesh":0},)"
+                    R"({"name":"rotor","rotation":[0,0,0.38268343,0.92387953],"children":[2]},)"
+                    R"({"mesh":0},{"name":"stretch","scale":[1,2,1],"children":[1]})";
+    refused(sheared, {"rotor"}, "sheared");
+    // Under the same parent unturned, it's only scaled: kept.
+    Spec stretched = sheared;
+    stretched.nodes = R"({"name":"body","mesh":0},{"name":"rotor","children":[2]},)"
+                      R"({"mesh":0},{"name":"stretch","scale":[1,2,1],"children":[1]})";
+    const std::vector<std::string> rotor{"rotor"};
+    EXPECT_TRUE(read_glb(make_glb(stretched), rotor).model.has_value());
+}
+
 }  // namespace
 }  // namespace fovea

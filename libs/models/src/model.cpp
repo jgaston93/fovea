@@ -183,7 +183,7 @@ TextureWrap wrap(cgltf_wrap_mode m) {
 
 class Reader {
 public:
-    explicit Reader(cgltf_data* d) : d_(d) {}
+    Reader(cgltf_data* d, std::span<const std::string> parts) : d_(d), part_names_(parts) {}
 
     bool read(Model& m) {
         if (d_->extensions_required_count > 0) {
@@ -197,6 +197,9 @@ public:
             if (!material(i, m)) {
                 return false;
             }
+        }
+        if (!find_parts()) {
+            return false;
         }
         // The scene's nodes, or with no scene, every node without a parent.
         const cgltf_scene* scene = d_->scene;
@@ -216,15 +219,56 @@ public:
                 }
             }
         }
+        // Each part after the rest, its vertices about its pivot.
+        const std::size_t rest_vertices = m.vertices.size();
+        std::vector<std::size_t> part_vertices;
+        for (std::size_t i = 0; i < parts_.size(); ++i) {
+            const cgltf_node* n = parts_[i];
+            if (!seen_[i]) {
+                error_ = "node '" + part_names_[i] + "' isn't in the scene";
+                return false;
+            }
+            ModelPart part;
+            part.node = part_names_[i];
+            if (!part_frame(n, part)) {
+                return false;
+            }
+            part.first_primitive = static_cast<std::uint32_t>(m.primitives.size());
+            part_vertices.push_back(m.vertices.size());
+            base_ = Mat4(1.0F);
+            base_[3] = Vec4(-part.pivot[0], -part.pivot[1], -part.pivot[2], 1.0F);
+            in_part_ = true;
+            if (!node(n, m)) {
+                return false;
+            }
+            in_part_ = false;
+            part.primitive_count =
+                static_cast<std::uint32_t>(m.primitives.size()) - part.first_primitive;
+            m.parts.push_back(part);
+        }
+        part_vertices.push_back(m.vertices.size());
         if (m.primitives.empty()) {
             error_ = "has no triangles";
             return false;
         }
-        m.min = m.max = m.vertices.front().position;
-        for (const ModelVertex& v : m.vertices) {
+        // Bounds at rest: a part's vertices back at its pivot.
+        bool first = true;
+        const auto grow = [&](const std::array<float, 3>& v) {
             for (std::size_t a = 0; a < 3; ++a) {
-                m.min[a] = std::min(m.min[a], v.position[a]);
-                m.max[a] = std::max(m.max[a], v.position[a]);
+                m.min[a] = first ? v[a] : std::min(m.min[a], v[a]);
+                m.max[a] = first ? v[a] : std::max(m.max[a], v[a]);
+            }
+            first = false;
+        };
+        for (std::size_t v = 0; v < rest_vertices; ++v) {
+            grow(m.vertices[v].position);
+        }
+        for (std::size_t i = 0; i < m.parts.size(); ++i) {
+            ModelPart& part = m.parts[i];
+            for (std::size_t v = part_vertices[i]; v < part_vertices[i + 1]; ++v) {
+                const auto& at = m.vertices[v].position;
+                part.radius_m = std::max(part.radius_m, glm::length(Vec3(at[0], at[1], at[2])));
+                grow({at[0] + part.pivot[0], at[1] + part.pivot[1], at[2] + part.pivot[2]});
             }
         }
         return true;
@@ -233,6 +277,85 @@ public:
     const std::string& error() const { return error_; }
 
 private:
+    // Each part's node: exactly one of that name, none under another part.
+    bool find_parts() {
+        for (const std::string& name : part_names_) {
+            const cgltf_node* found = nullptr;
+            for (cgltf_size i = 0; i < d_->nodes_count; ++i) {
+                if (d_->nodes[i].name != nullptr && name == d_->nodes[i].name) {
+                    if (found != nullptr) {
+                        error_ = "two nodes are named '" + name + "'";
+                        return false;
+                    }
+                    found = &d_->nodes[i];
+                }
+            }
+            if (found == nullptr) {
+                error_ = "has no node named '" + name + "'";
+                return false;
+            }
+            if (std::find(parts_.begin(), parts_.end(), found) != parts_.end()) {
+                error_ = "node '" + name + "' is asked for twice";
+                return false;
+            }
+            parts_.push_back(found);
+        }
+        for (std::size_t i = 0; i < parts_.size(); ++i) {
+            for (const cgltf_node* up = parts_[i]->parent; up != nullptr; up = up->parent) {
+                const auto at = std::find(parts_.begin(), parts_.end(), up);
+                if (at != parts_.end()) {
+                    error_ = "node '" + part_names_[i] + "' is under node '" +
+                             part_names_[static_cast<std::size_t>(at - parts_.begin())] +
+                             "' (parts within parts aren't read yet)";
+                    return false;
+                }
+            }
+        }
+        seen_.assign(parts_.size(), false);
+        return true;
+    }
+
+    // A part's pivot and axes from its node's world transform: the
+    // translation, and the rotation with any scale taken out (Gram-Schmidt).
+    bool part_frame(const cgltf_node* n, ModelPart& part) {
+        std::array<float, 16> world{};
+        cgltf_node_transform_world(n, world.data());
+        const Vec3 c0(world[0], world[1], world[2]);
+        const Vec3 c1(world[4], world[5], world[6]);
+        const Vec3 c2(world[8], world[9], world[10]);
+        const float l0 = glm::length(c0);
+        const float l2 = glm::length(c2);
+        const Vec3 y = c1 - glm::dot(c1, c0 / std::max(l0, 1e-30F)) * (c0 / std::max(l0, 1e-30F));
+        const float l1 = glm::length(y);
+        if (!(l0 > 1e-6F) || !(l1 > 1e-6F) || !(l2 > 1e-6F) || !std::isfinite(l0) ||
+            !std::isfinite(l1) || !std::isfinite(l2)) {
+            error_ = "node '" + part.node + "': its transform is degenerate";
+            return false;
+        }
+        // Sheared (a parent's uneven scale under a turn): its axes aren't at
+        // right angles, so there's no one axis to turn it about. Refused.
+        const Vec3 n1 = c1 / glm::length(c1);
+        const Vec3 n2 = c2 / l2;
+        constexpr float kSkew = 1e-3F;  // cosines: about 0.06 degrees off square
+        if (std::abs(glm::dot(c0 / l0, n1)) > kSkew || std::abs(glm::dot(c0 / l0, n2)) > kSkew ||
+            std::abs(glm::dot(n1, n2)) > kSkew) {
+            error_ = "node '" + part.node +
+                     "': its transform is sheared (a parent's uneven scale): apply the scale "
+                     "before export";
+            return false;
+        }
+        const Vec3 ax = c0 / l0;
+        const Vec3 ay = y / l1;
+        const Vec3 az = glm::cross(ax, ay);
+        if (glm::dot(az, c2) <= 0.0F) {
+            error_ = "node '" + part.node + "': its transform mirrors it";
+            return false;
+        }
+        part.pivot = {world[12], world[13], world[14]};
+        part.axes = {ax.x, ax.y, ax.z, ay.x, ay.y, ay.z, az.x, az.y, az.z};
+        return true;
+    }
+
     bool material(cgltf_size i, Model& m) {
         const cgltf_material& src = d_->materials[i];
         const std::string what = name_or(src.name, "material", i);
@@ -359,6 +482,14 @@ private:
             error_ = "nodes nested more than 64 deep";
             return false;
         }
+        if (!in_part_) {
+            const auto at = std::find(parts_.begin(), parts_.end(), n);
+            if (at != parts_.end()) {
+                seen_[static_cast<std::size_t>(at - parts_.begin())] = true;  // drawn later, apart
+                --depth_;
+                return true;
+            }
+        }
         if (n->mesh != nullptr && n->skin != nullptr) {
             error_ = name_or(n->name, "node", static_cast<std::size_t>(n - d_->nodes)) +
                      ": a skinned mesh (an armature's); skins aren't read yet";
@@ -367,13 +498,14 @@ private:
         if (n->mesh != nullptr) {
             std::array<float, 16> world{};
             cgltf_node_transform_world(n, world.data());
-            Mat4 to_model(1.0F);
+            Mat4 to_world(1.0F);
             for (std::size_t c = 0; c < 4; ++c) {
                 for (std::size_t r = 0; r < 4; ++r) {
-                    to_model[static_cast<glm::length_t>(c)][static_cast<glm::length_t>(r)] =
+                    to_world[static_cast<glm::length_t>(c)][static_cast<glm::length_t>(r)] =
                         world[c * 4 + r];
                 }
             }
+            const Mat4 to_model = base_ * to_world;
             const cgltf_mesh& mesh = *n->mesh;
             for (cgltf_size p = 0; p < mesh.primitives_count; ++p) {
                 const std::string what =
@@ -494,6 +626,11 @@ private:
     }
 
     cgltf_data* d_;
+    std::span<const std::string> part_names_;
+    std::vector<const cgltf_node*> parts_;  // their nodes, by name
+    std::vector<bool> seen_;                // each found in the scene's walk
+    bool in_part_ = false;                  // walking a part's subtree
+    Mat4 base_{1.0F};                       // after the world transform: a part's -pivot
     std::string error_;
     std::unordered_map<const cgltf_texture*, std::uint32_t> textures_;
     std::unordered_map<const cgltf_image*, std::uint32_t> images_;
@@ -546,7 +683,7 @@ std::vector<TextureLevel> make_mips(TextureLevel base, bool srgb) {
     return levels;
 }
 
-ModelResult read_glb(std::span<const std::uint8_t> bytes) {
+ModelResult read_glb(std::span<const std::uint8_t> bytes, std::span<const std::string> parts) {
     ModelResult r;
     if (bytes.size() < 12 || std::memcmp(bytes.data(), "glTF", 4) != 0) {
         r.error = "not a .glb (binary glTF) file";
@@ -588,7 +725,7 @@ ModelResult read_glb(std::span<const std::uint8_t> bytes) {
         return r;
     }
     Model m;
-    Reader reader(data.get());
+    Reader reader(data.get(), parts);
     if (!reader.read(m)) {
         r.error = reader.error();
         return r;
@@ -597,7 +734,7 @@ ModelResult read_glb(std::span<const std::uint8_t> bytes) {
     return r;
 }
 
-ModelResult read_model_file(const std::filesystem::path& file) {
+ModelResult read_model_file(const std::filesystem::path& file, std::span<const std::string> parts) {
     ModelResult r;
     std::string why;
     const auto bytes = read_file(file, kMaxModelBytes, why);
@@ -605,7 +742,7 @@ ModelResult read_model_file(const std::filesystem::path& file) {
         r.error = file.string() + ": " + why;
         return r;
     }
-    r = read_glb(*bytes);
+    r = read_glb(*bytes, parts);
     if (!r.model) {
         r.error = file.string() + ": " + r.error;
     }

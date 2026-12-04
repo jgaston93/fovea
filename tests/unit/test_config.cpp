@@ -666,6 +666,37 @@ TEST(Config, EntityModels) {
     }
     EXPECT_FALSE(parse(nine).ok());
 
+    // Its articulated parts (D-063): IDs and nodes, each distinct.
+    const std::string with = kMinimal + terrain + "[[entity_model]]\nfile = \"a.glb\"\n";
+    const auto parts = parse(with + R"(parts = [{ id = 1, node = "main_rotor" },
+         { id = 2, node = "tail_rotor" }]
+)");
+    ASSERT_TRUE(parts.ok()) << parts.errors[0].to_string();
+    ASSERT_EQ(parts.config->entity_models[0].parts.size(), 2U);
+    EXPECT_EQ(parts.config->entity_models[0].parts[0].id, 1);
+    EXPECT_EQ(parts.config->entity_models[0].parts[0].node, "main_rotor");
+    EXPECT_EQ(parts.config->entity_models[0].parts[1].id, 2);
+    EXPECT_EQ(parts.config->entity_models[0].parts[1].node, "tail_rotor");
+    EXPECT_TRUE(parse(with + "parts = []\n").ok());
+    EXPECT_TRUE(d.config->entity_models[0].parts.empty());
+    expect_one_error(parse(with + R"(parts = [{ id = 1, node = "a" }, { id = 1, node = "b" }])"),
+                     11, "another part's too");
+    expect_one_error(parse(with + R"(parts = [{ id = 1, node = "a" }, { id = 2, node = "a" }])"),
+                     11, "another part's too");
+    expect_one_error(parse(with + R"(parts = [{ id = 256, node = "a" }])"), 11, "id");
+    // A bad ID is one error, not also another part's 0.
+    expect_one_error(parse(with + R"(parts = [{ id = 0, node = "a" }, { id = 300, node = "b" }])"),
+                     11, "id");
+    expect_one_error(parse(with + R"(parts = [{ node = "a" }])"), 11, "id");
+    expect_one_error(parse(with + R"(parts = [{ id = 1, node = "" }])"), 11, "node");
+    expect_one_error(parse(with + R"(parts = [{ id = 1, node = "a", axis = "z" }])"), 11, "axis");
+    expect_one_error(parse(with + "parts = \"main_rotor\"\n"), 11, "list of tables");
+    std::string many = "parts = [";
+    for (int i = 0; i < 9; ++i) {
+        many += "{ id = " + std::to_string(i) + ", node = \"n" + std::to_string(i) + "\" },";
+    }
+    expect_one_error(parse(with + many + "]\n"), 11, "at most 8");
+
     // Read from a file: relative to its directory.
     const auto dir = std::filesystem::temp_directory_path() / "fovea-config-entity-model";
     std::filesystem::create_directories(dir);

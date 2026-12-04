@@ -28,7 +28,11 @@ struct GlbSpec {
     bool image_is_base_colour = true;  // or only in the textures, for s.material to use
     std::string mime = "image/png";
     std::string node;  // more of the node: "\"matrix\":[...],"
-    std::string top;   // more of the top level: "\"extensionsRequired\":[...],"
+    // In place of the one node: the scene's nodes and the node list, each
+    // node's JSON whole ("[0]", "{\"name\":\"a\",\"children\":[1]},{\"mesh\":0}").
+    std::string scene_nodes;
+    std::string nodes;
+    std::string top;  // more of the top level: "\"extensionsRequired\":[...],"
     std::string buffer_uri;
     std::size_t buffer_bytes = 0;  // declared, if not the real size
     bool sparse_indices = false;
