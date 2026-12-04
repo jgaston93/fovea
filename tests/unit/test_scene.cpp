@@ -112,7 +112,7 @@ TEST(SceneState, TheEnvironmentClockRunsFromWhenItWasSet) {
 // into the ICD's ranges; nothing moves without rates.
 TEST(SceneState, ArticulationsCarryOnAtTheirRates) {
     Articulation a;
-    a.angles = Euler{350.0, 80.0, 170.0};
+    a.angles = Euler{350.0, 170.0, 170.0};
     a.offset_m = DVec3(1.0, 0.0, 0.0);
     a.set_at = LocalTime{} + std::chrono::seconds(10);
     const LocalTime later = a.set_at + std::chrono::milliseconds(500);
@@ -120,11 +120,12 @@ TEST(SceneState, ArticulationsCarryOnAtTheirRates) {
     EXPECT_EQ(still.angles.yaw_deg, 350.0);
     EXPECT_EQ(still.set_at, later);
     a.rate_dps = Euler{40.0, 30.0, 40.0};  // yaw, pitch, roll
-    a.offset_rate_mps = DVec3(0.0, 2.0, -4.0);
+    a.offset_rate_mps = DVec3(0.5, 2.0, -4.0);
     const Articulation m = articulation_at(a, later);
-    EXPECT_NEAR(m.angles.yaw_deg, 10.0, 1e-9);     // 350 + 20, wrapped
-    EXPECT_NEAR(m.angles.pitch_deg, 95.0, 1e-9);   // as far as it turns
-    EXPECT_NEAR(m.angles.roll_deg, -170.0, 1e-9);  // 190, wrapped
+    EXPECT_NEAR(m.angles.yaw_deg, 10.0, 1e-9);      // 350 + 20, wrapped
+    EXPECT_NEAR(m.angles.pitch_deg, -175.0, 1e-9);  // 185, wrapped as roll is, not yaw
+    EXPECT_NEAR(m.angles.roll_deg, -170.0, 1e-9);   // 190, wrapped
+    EXPECT_NEAR(m.offset_m.x, 1.25, 1e-12);
     EXPECT_NEAR(m.offset_m.y, 1.0, 1e-12);
     EXPECT_NEAR(m.offset_m.z, -2.0, 1e-12);
     EXPECT_EQ(m.set_at, later);
@@ -136,6 +137,15 @@ TEST(SceneState, ArticulationsCarryOnAtTheirRates) {
     // Backwards too.
     a.rate_dps = Euler{-100.0, 0.0, 0.0};
     EXPECT_NEAR(articulation_at(a, later).angles.yaw_deg, 300.0, 1e-9);
+    // A hair under a whole turn stays under it: [0, 360), [-180, 180).
+    Articulation edge;
+    edge.angles = Euler{-1e-14, -180.0 - 1e-14, 0.0};
+    edge.rate_dps = Euler{1e-20, 0.0, 0.0};
+    const Articulation e = articulation_at(edge, edge.set_at + std::chrono::seconds(1));
+    EXPECT_GE(e.angles.yaw_deg, 0.0);
+    EXPECT_LT(e.angles.yaw_deg, 360.0);
+    EXPECT_GE(e.angles.pitch_deg, -180.0);
+    EXPECT_LT(e.angles.pitch_deg, 180.0);
 }
 
 }  // namespace

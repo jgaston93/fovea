@@ -479,13 +479,13 @@ void CigiAdapter::apply_entity(const cigi::EntityControl& e, SceneSnapshot& scen
     ++stats_.entity_updates;
 }
 
-// The part `part` of entity `entity`, made if it's new (shown, at rest);
-// null with no such entity, or its parts all taken (each counted).
 LocalTime CigiAdapter::sample_time(LocalTime received) const {
     return host_time_valid_ && host_epoch_ ? *host_epoch_ + ticks_to_duration(host_ticks_)
                                            : received;
 }
 
+// The part `part` of entity `entity`, made if it's new (shown, at rest);
+// null with no such entity, or its parts all taken (each counted).
 Articulation* CigiAdapter::articulation(SceneSnapshot& scene, std::uint16_t entity,
                                         std::uint8_t part, LocalTime at) {
     EntityState* e = find_entity(scene, entity);

@@ -501,7 +501,8 @@ TEST(RideEntities, EntityPosesAreTheModelledActiveOnes) {
     EXPECT_EQ(entity_poses(*snapshot, LocalTime{}, models, std::span(out.data(), 1)), 1U);
     const test::AllocationCounter counter;
     for (int i = 0; i < 100; ++i) {
-        (void)entity_poses(*snapshot, LocalTime{}, models, out);
+        // A part carried on (its rate set above): the carrying-on path too.
+        (void)entity_poses(*snapshot, LocalTime{} + std::chrono::milliseconds(i), models, out);
     }
     EXPECT_EQ(counter.count(), 0U);
 }

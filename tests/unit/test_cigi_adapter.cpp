@@ -1024,13 +1024,18 @@ TEST(CigiAdapter, PartRatesCarryOnFromWhatTheHostSets) {
     r.apply_to_part = true;
     r.yaw_rate_dps = 90.0F;
     r.roll_rate_dps = 30.0F;
-    // Host-stamped samples 0.5 s apart (10 us ticks).
+    r.x_rate_mps = 0.25F;
+    r.y_rate_mps = -0.5F;
+    r.z_rate_mps = 2.0F;
+    // Its stamps don't matter here: they run faster than the messages, so
+    // the host's clock is placed by arrival (see PartTimesAreTheHostsStamps).
     host.send(message_of(operate(1, 0), entity(0, 34.6, -86.7, 500.0), a, r));
     ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 2; }));
     const Articulation* p = part_of(scene->latest(), 0, 1);
     ASSERT_NE(p, nullptr);
     EXPECT_DOUBLE_EQ(p->rate_dps.yaw_deg, 90.0);
     EXPECT_DOUBLE_EQ(p->rate_dps.roll_deg, 30.0);
+    EXPECT_EQ(p->offset_rate_mps, DVec3(0.25, -0.5, 2.0));
     const LocalTime t0 = p->set_at;
     EXPECT_NEAR(articulation_at(*p, t0 + std::chrono::milliseconds(500)).angles.yaw_deg, 55.0,
                 1e-9);
@@ -1083,6 +1088,29 @@ TEST(CigiAdapter, PartRatesCarryOnFromWhatTheHostSets) {
     ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 7; }));
     EXPECT_EQ(part_of(scene->latest(), 0, 1), nullptr);
     EXPECT_EQ(part_of(scene->latest(), 0, 7), nullptr);
+}
+
+// A part's time is its message's sample time (D-064): with stamps slower
+// than arrival (30 ms apart, stamped 10 ms apart), the host's clock, not
+// the arrival, so a part turns as far as the host's time says.
+TEST(CigiAdapter, PartTimesAreTheHostsStamps) {
+    auto scene = std::make_unique<SceneState>();
+    CigiAdapter adapter(CigiAdapterOptions{});
+    Host host(adapter.port());
+    start_operating(adapter, *scene, host);
+    cigi::RateControl r;
+    r.part_id = 1;
+    r.apply_to_part = true;
+    r.yaw_rate_dps = 100.0F;
+    host.send(message_of(operate(1, 0), entity(0, 34.6, -86.7, 500.0), r));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 2; }));
+    const LocalTime t0 = part_of(scene->latest(), 0, 1)->set_at;
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    host.send(message_of(operate(2, 1000), r));  // 10 ms later by its clock
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 3; }));
+    const Articulation* p = part_of(scene->latest(), 0, 1);
+    EXPECT_NEAR(std::chrono::duration<double>(p->set_at - t0).count(), 0.010, 1e-4);
+    EXPECT_NEAR(p->angles.yaw_deg, 1.0, 1e-2);
 }
 
 }  // namespace

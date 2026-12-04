@@ -72,7 +72,7 @@ inline Articulation articulation_at(const Articulation& a, LocalTime at) {
     const auto wrap = [](double deg, double low) {
         double d = std::fmod(deg - low, 360.0);
         d += d < 0.0 ? 360.0 : 0.0;
-        return d + low;
+        return (d >= 360.0 ? 0.0 : d) + low;  // a hair under 0 rounds to 360
     };
     out.offset_m += a.offset_rate_mps * dt;
     out.angles.yaw_deg = wrap(a.angles.yaw_deg + a.rate_dps.yaw_deg * dt, 0.0);
