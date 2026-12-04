@@ -684,6 +684,9 @@ TEST(Config, EntityModels) {
     expect_one_error(parse(with + R"(parts = [{ id = 1, node = "a" }, { id = 2, node = "a" }])"),
                      11, "another part's too");
     expect_one_error(parse(with + R"(parts = [{ id = 256, node = "a" }])"), 11, "id");
+    // A bad ID is one error, not also another part's 0.
+    expect_one_error(parse(with + R"(parts = [{ id = 0, node = "a" }, { id = 300, node = "b" }])"),
+                     11, "id");
     expect_one_error(parse(with + R"(parts = [{ node = "a" }])"), 11, "id");
     expect_one_error(parse(with + R"(parts = [{ id = 1, node = "" }])"), 11, "node");
     expect_one_error(parse(with + R"(parts = [{ id = 1, node = "a", axis = "z" }])"), 11, "axis");

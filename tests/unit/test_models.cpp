@@ -427,6 +427,23 @@ TEST(Models, RefusesPartsItCantKeepApart) {
     flat.nodes = R"({"name":"body","mesh":0},{"name":"rotor","scale":[1,0,1],"children":[2]},)"
                  R"({"mesh":0})";
     refused(flat, {"rotor"}, "degenerate");
+    Spec thin = with_rotor();
+    thin.nodes = R"({"name":"body","mesh":0},{"name":"rotor","scale":[1,1,0],"children":[2]},)"
+                 R"({"mesh":0})";
+    refused(thin, {"rotor"}, "degenerate");
+    // Turned 45 degrees under a parent stretched along y: its axes skewed.
+    Spec sheared = with_rotor();
+    sheared.scene_nodes = "[0,3]";
+    sheared.nodes = R"({"name":"body","mesh":0},)"
+                    R"({"name":"rotor","rotation":[0,0,0.38268343,0.92387953],"children":[2]},)"
+                    R"({"mesh":0},{"name":"stretch","scale":[1,2,1],"children":[1]})";
+    refused(sheared, {"rotor"}, "sheared");
+    // Under the same parent unturned, it's only scaled: kept.
+    Spec stretched = sheared;
+    stretched.nodes = R"({"name":"body","mesh":0},{"name":"rotor","children":[2]},)"
+                      R"({"mesh":0},{"name":"stretch","scale":[1,2,1],"children":[1]})";
+    const std::vector<std::string> rotor{"rotor"};
+    EXPECT_TRUE(read_glb(make_glb(stretched), rotor).model.has_value());
 }
 
 }  // namespace

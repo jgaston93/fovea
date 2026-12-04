@@ -324,10 +324,24 @@ private:
         const Vec3 c1(world[4], world[5], world[6]);
         const Vec3 c2(world[8], world[9], world[10]);
         const float l0 = glm::length(c0);
+        const float l2 = glm::length(c2);
         const Vec3 y = c1 - glm::dot(c1, c0 / std::max(l0, 1e-30F)) * (c0 / std::max(l0, 1e-30F));
         const float l1 = glm::length(y);
-        if (!(l0 > 1e-6F) || !(l1 > 1e-6F) || !std::isfinite(l0) || !std::isfinite(l1)) {
+        if (!(l0 > 1e-6F) || !(l1 > 1e-6F) || !(l2 > 1e-6F) || !std::isfinite(l0) ||
+            !std::isfinite(l1) || !std::isfinite(l2)) {
             error_ = "node '" + part.node + "': its transform is degenerate";
+            return false;
+        }
+        // Sheared (a parent's uneven scale under a turn): its axes aren't at
+        // right angles, so there's no one axis to turn it about. Refused.
+        const Vec3 n1 = c1 / glm::length(c1);
+        const Vec3 n2 = c2 / l2;
+        constexpr float kSkew = 1e-3F;  // cosines: about 0.06 degrees off square
+        if (std::abs(glm::dot(c0 / l0, n1)) > kSkew || std::abs(glm::dot(c0 / l0, n2)) > kSkew ||
+            std::abs(glm::dot(n1, n2)) > kSkew) {
+            error_ = "node '" + part.node +
+                     "': its transform is sheared (a parent's uneven scale): apply the scale "
+                     "before export";
             return false;
         }
         const Vec3 ax = c0 / l0;

@@ -994,9 +994,11 @@ ConfigResult parse_display_config(std::string_view text, std::string_view source
                             const std::string where = path + ".parts[" + std::to_string(k) + "]";
                             p.check_keys(pt, {"id", "node"}, where);
                             EntityModelPart part;
+                            bool id_read = false;  // a bad one is reported once, not as a duplicate
                             if (const auto* id = p.required(pt, "id", where)) {
-                                part.id = static_cast<std::uint8_t>(
-                                    p.integer(*id, where + ".id", 0, 255).value_or(0));
+                                const auto v = p.integer(*id, where + ".id", 0, 255);
+                                id_read = v.has_value();
+                                part.id = static_cast<std::uint8_t>(v.value_or(0));
                             }
                             if (const auto* node = p.required(pt, "node", where)) {
                                 part.node = p.string(*node, where + ".node").value_or("");
@@ -1006,7 +1008,7 @@ ConfigResult parse_display_config(std::string_view text, std::string_view source
                                 }
                             }
                             for (const EntityModelPart& before : m.parts) {
-                                if (before.id == part.id) {
+                                if (id_read && before.id == part.id) {
                                     p.error(pt.source(), "'" + where + ".id' " +
                                                              std::to_string(part.id) +
                                                              " is another part's too");
