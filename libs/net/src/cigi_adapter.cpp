@@ -379,6 +379,18 @@ bool CigiAdapter::apply(std::span<const std::uint8_t> message, SceneSnapshot& sc
             } else {
                 ++stats_.rejected_packets;
             }
+        } else if (packet.id == cigi::kArticulatedPartControlId) {
+            if (const auto a = cigi::decode_articulated_part_control(packet.bytes, swap)) {
+                apply_articulation(*a, scene);
+            } else {
+                ++stats_.rejected_packets;
+            }
+        } else if (packet.id == cigi::kShortArticulatedPartControlId) {
+            if (const auto a = cigi::decode_short_articulated_part_control(packet.bytes, swap)) {
+                apply_short_articulation(*a, scene);
+            } else {
+                ++stats_.rejected_packets;
+            }
         } else if (packet.id == cigi::kCelestialSphereControlId) {
             if (const auto c = cigi::decode_celestial_sphere_control(packet.bytes, swap)) {
                 apply_celestial(*c, scene.environment, received);
@@ -460,6 +472,98 @@ void CigiAdapter::apply_entity(const cigi::EntityControl& e, SceneSnapshot& scen
     entity->active = e.entity_state == cigi::EntityState::active;
     entity->smooth = e.extrapolation_enable;
     ++stats_.entity_updates;
+}
+
+// The part `part` of entity `entity`, made if it's new (shown, at rest);
+// null with no such entity, or its parts all taken (each counted).
+Articulation* CigiAdapter::articulation(SceneSnapshot& scene, std::uint16_t entity,
+                                        std::uint8_t part) {
+    EntityState* e = find_entity(scene, entity);
+    if (e == nullptr) {
+        ++stats_.articulations_unknown_entity;
+        return nullptr;
+    }
+    for (Articulation& a : e->parts) {
+        if (a.part == part) {
+            return &a;
+        }
+    }
+    Articulation made;
+    made.part = part;
+    if (!e->parts.push_back(made)) {
+        ++stats_.articulations_full;
+        return nullptr;
+    }
+    return e->parts.end() - 1;
+}
+
+void CigiAdapter::apply_articulation(const cigi::ArticulatedPartControl& p, SceneSnapshot& scene) {
+    Articulation* a = articulation(scene, p.entity_id, p.part_id);
+    if (a == nullptr) {
+        return;
+    }
+    a->enabled = p.part_enable;  // every packet: it has no enable of its own
+    if (p.x_offset_enable) {
+        a->offset_m.x = static_cast<double>(p.x_offset_m);
+    }
+    if (p.y_offset_enable) {
+        a->offset_m.y = static_cast<double>(p.y_offset_m);
+    }
+    if (p.z_offset_enable) {
+        a->offset_m.z = static_cast<double>(p.z_offset_m);
+    }
+    if (p.yaw_enable) {
+        a->angles.yaw_deg = static_cast<double>(p.yaw_deg);
+    }
+    if (p.pitch_enable) {
+        a->angles.pitch_deg = static_cast<double>(p.pitch_deg);
+    }
+    if (p.roll_enable) {
+        a->angles.roll_deg = static_cast<double>(p.roll_deg);
+    }
+    ++stats_.articulations;
+}
+
+void CigiAdapter::apply_short_articulation(const cigi::ShortArticulatedPartControl& p,
+                                           SceneSnapshot& scene) {
+    // Each degree of freedom in turn: the second last, so it wins where both
+    // set the same one (ICD p. 75).
+    const auto one = [&](std::uint8_t part, cigi::DofSelect dof, bool enable, float value) {
+        if (dof == cigi::DofSelect::not_used) {
+            return;  // its value and enable ignored (Table 13)
+        }
+        Articulation* a = articulation(scene, p.entity_id, part);
+        if (a == nullptr) {
+            return;
+        }
+        a->enabled = enable;
+        const auto v = static_cast<double>(value);
+        switch (dof) {
+            case cigi::DofSelect::x_offset:
+                a->offset_m.x = v;
+                break;
+            case cigi::DofSelect::y_offset:
+                a->offset_m.y = v;
+                break;
+            case cigi::DofSelect::z_offset:
+                a->offset_m.z = v;
+                break;
+            case cigi::DofSelect::yaw:
+                a->angles.yaw_deg = v;
+                break;
+            case cigi::DofSelect::pitch:
+                a->angles.pitch_deg = v;
+                break;
+            case cigi::DofSelect::roll:
+                a->angles.roll_deg = v;
+                break;
+            case cigi::DofSelect::not_used:
+                break;
+        }
+        ++stats_.articulations;
+    };
+    one(p.part_id_1, p.dof_select_1, p.part_enable_1, p.dof_1);
+    one(p.part_id_2, p.dof_select_2, p.part_enable_2, p.dof_2);
 }
 
 void CigiAdapter::apply_celestial(const cigi::CelestialSphereControl& c, EnvironmentState& e,

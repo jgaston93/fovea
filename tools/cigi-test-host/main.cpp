@@ -103,6 +103,7 @@ int main(int argc, char** argv) {
         // first message that can carry it.
         std::size_t segment = 0;
         session.queue_environment(script.environment.front());
+        session.set_articulations(script.articulations);
         for (;;) {
             const auto t = std::chrono::steady_clock::now();
             if (t - start >= std::chrono::duration<double>(seconds)) {

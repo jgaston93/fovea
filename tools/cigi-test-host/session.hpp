@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "flight.hpp"
 #include "fovea/core/time.hpp"
@@ -27,6 +28,10 @@ struct SessionStats {
     double round_trip_mean_ms = 0.0;
     double round_trip_max_ms = 0.0;
 };
+
+// A spinning part's angle `since_s` after the session started: its rate
+// times the time, in the ICD's range (p. 73): yaw [0, 360), roll [-180, 180).
+float spinning_angle(const SpinningPart& part, double since_s);
 
 class Session {
 public:
@@ -46,6 +51,12 @@ public:
     // ignores more than IG Control until it reports Operate). A later call
     // before then adds to it.
     void queue_environment(const EnvironmentChange& change);
+
+    // Entity 0's parts turning steadily (D-063), sent with entity 0 in
+    // every message from now on: each angle its rate times the time since
+    // the session started, in the ICD's range (yaw [0, 360), roll
+    // [-180, 180)).
+    void set_articulations(const std::vector<SpinningPart>& parts);
 
     // Waits up to `timeout_ms` for a Start of Frame and reads it (and any
     // others waiting). True if one arrived. For synchronous mode.
@@ -74,6 +85,7 @@ private:
     // When each recent host frame was sent, by frame number modulo the size.
     std::array<std::optional<LocalTime>, 256> sent_{};
     EnvironmentChange pending_;
+    std::vector<SpinningPart> articulations_;
     SessionStats stats_;
 };
 

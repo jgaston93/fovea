@@ -361,6 +361,104 @@ std::optional<HatHotRequest> decode_hat_hot_request(std::span<const std::uint8_t
     return p;
 }
 
+// ICD 4.1.6, Figure 50 (p. 71):
+//   0 Packet ID = 6 | 1 Packet Size = 32 | 2-3 Entity ID
+//   4 Articulated Part ID | 5 Reserved (7), Yaw Enable (6), Pitch Enable (5),
+//     Roll Enable (4), Z Offset Enable (3), Y Offset Enable (2),
+//     X Offset Enable (1), Articulated Part Enable (0) | 6-7 Reserved
+//   8-11 X Offset | 12-15 Y Offset | 16-19 Z Offset | 20-23 Roll
+//   24-27 Pitch | 28-31 Yaw
+std::size_t encode(const ArticulatedPartControl& p, std::span<std::uint8_t> out, bool swap) {
+    if (out.size() < kArticulatedPartControlSize) {
+        return 0;
+    }
+    clear(out, kArticulatedPartControlSize);
+    out[0] = kArticulatedPartControlId;
+    out[1] = kArticulatedPartControlSize;
+    put(out, 2, p.entity_id, swap);
+    out[4] = p.part_id;
+    out[5] = static_cast<std::uint8_t>(
+        field(flag(p.part_enable), 0, 1) | field(flag(p.x_offset_enable), 1, 1) |
+        field(flag(p.y_offset_enable), 2, 1) | field(flag(p.z_offset_enable), 3, 1) |
+        field(flag(p.roll_enable), 4, 1) | field(flag(p.pitch_enable), 5, 1) |
+        field(flag(p.yaw_enable), 6, 1));
+    put(out, 8, p.x_offset_m, swap);
+    put(out, 12, p.y_offset_m, swap);
+    put(out, 16, p.z_offset_m, swap);
+    put(out, 20, p.roll_deg, swap);
+    put(out, 24, p.pitch_deg, swap);
+    put(out, 28, p.yaw_deg, swap);
+    return kArticulatedPartControlSize;
+}
+
+std::optional<ArticulatedPartControl> decode_articulated_part_control(
+    std::span<const std::uint8_t> in, bool swap) {
+    if (!has_packet(in, kArticulatedPartControlId, kArticulatedPartControlSize)) {
+        return std::nullopt;
+    }
+    ArticulatedPartControl p;
+    p.entity_id = get<std::uint16_t>(in, 2, swap);
+    p.part_id = in[4];
+    p.part_enable = bits(in[5], 0, 1) != 0;
+    p.x_offset_enable = bits(in[5], 1, 1) != 0;
+    p.y_offset_enable = bits(in[5], 2, 1) != 0;
+    p.z_offset_enable = bits(in[5], 3, 1) != 0;
+    p.roll_enable = bits(in[5], 4, 1) != 0;
+    p.pitch_enable = bits(in[5], 5, 1) != 0;
+    p.yaw_enable = bits(in[5], 6, 1) != 0;
+    p.x_offset_m = get<float>(in, 8, swap);
+    p.y_offset_m = get<float>(in, 12, swap);
+    p.z_offset_m = get<float>(in, 16, swap);
+    p.roll_deg = get<float>(in, 20, swap);
+    p.pitch_deg = get<float>(in, 24, swap);
+    p.yaw_deg = get<float>(in, 28, swap);
+    return p;
+}
+
+// ICD 4.1.7, Figure 51 (p. 75):
+//   0 Packet ID = 7 | 1 Packet Size = 16 | 2-3 Entity ID
+//   4 Articulated Part ID 1 | 5 Articulated Part ID 2
+//   6 Articulated Part Enable 2 (7), Articulated Part Enable 1 (6),
+//     DOF Select 2 (5-3), DOF Select 1 (2-0) | 7 Reserved
+//   8-11 DOF 1 | 12-15 DOF 2
+std::size_t encode(const ShortArticulatedPartControl& p, std::span<std::uint8_t> out, bool swap) {
+    if (out.size() < kShortArticulatedPartControlSize) {
+        return 0;
+    }
+    clear(out, kShortArticulatedPartControlSize);
+    out[0] = kShortArticulatedPartControlId;
+    out[1] = kShortArticulatedPartControlSize;
+    put(out, 2, p.entity_id, swap);
+    out[4] = p.part_id_1;
+    out[5] = p.part_id_2;
+    out[6] = static_cast<std::uint8_t>(field(static_cast<unsigned>(p.dof_select_1), 0, 3) |
+                                       field(static_cast<unsigned>(p.dof_select_2), 3, 3) |
+                                       field(flag(p.part_enable_1), 6, 1) |
+                                       field(flag(p.part_enable_2), 7, 1));
+    put(out, 8, p.dof_1, swap);
+    put(out, 12, p.dof_2, swap);
+    return kShortArticulatedPartControlSize;
+}
+
+std::optional<ShortArticulatedPartControl> decode_short_articulated_part_control(
+    std::span<const std::uint8_t> in, bool swap) {
+    if (!has_packet(in, kShortArticulatedPartControlId, kShortArticulatedPartControlSize) ||
+        bits(in[6], 0, 3) == 7 || bits(in[6], 3, 3) == 7) {
+        return std::nullopt;  // DOF Select 7: undefined
+    }
+    ShortArticulatedPartControl p;
+    p.entity_id = get<std::uint16_t>(in, 2, swap);
+    p.part_id_1 = in[4];
+    p.part_id_2 = in[5];
+    p.dof_select_1 = static_cast<DofSelect>(bits(in[6], 0, 3));
+    p.dof_select_2 = static_cast<DofSelect>(bits(in[6], 3, 3));
+    p.part_enable_1 = bits(in[6], 6, 1) != 0;
+    p.part_enable_2 = bits(in[6], 7, 1) != 0;
+    p.dof_1 = get<float>(in, 8, swap);
+    p.dof_2 = get<float>(in, 12, swap);
+    return p;
+}
+
 // ICD 4.2.1, Figure 109 (p. 212):
 //   0 Packet ID = 101 | 1 Packet Size = 24 | 2 Major Version = 3 | 3 Database Number
 //   4 IG Status Code | 5 Minor Version (7-4), Earth Reference Model (3),

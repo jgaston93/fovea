@@ -778,7 +778,18 @@ TEST(CigiAdapter, SteadyStateAllocatesNothing) {
     options.host = UdpEndpoint{kLoopback, host_socket.local_port()};
     CigiAdapter adapter(options, &frames);
     Host host(adapter.port());
-    const Bytes message = host_message(operate(), {entity(0, 1.0, 2.0, 3.0)});
+    // Entity 0 and its parts (D-063), full and short.
+    cigi::ArticulatedPartControl part;
+    part.part_id = 1;
+    part.part_enable = true;
+    part.yaw_enable = true;
+    part.yaw_deg = 45.0F;
+    cigi::ShortArticulatedPartControl brief;
+    brief.part_id_1 = 2;
+    brief.dof_select_1 = cigi::DofSelect::roll;
+    brief.part_enable_1 = true;
+    brief.dof_1 = 10.0F;
+    const Bytes message = message_of(operate(), entity(0, 1.0, 2.0, 3.0), part, brief);
     std::array<std::uint8_t, 64> drain{};
     auto round = [&](std::uint64_t frame) {
         host.send(message);
@@ -798,6 +809,7 @@ TEST(CigiAdapter, SteadyStateAllocatesNothing) {
     // test's, made before counting.
     EXPECT_EQ(counter.count(), 0U);
     EXPECT_EQ(adapter.stats().messages, 52U);
+    EXPECT_EQ(adapter.stats().articulations, 2U * 51U);
 }
 
 TEST(HostThread, RunsTheAdapterUntilStopped) {
@@ -833,6 +845,161 @@ TEST(HostThread, StopRethrowsTheAdaptersException) {
     }
     EXPECT_TRUE(thread.failed());
     EXPECT_THROW(thread.stop(), std::runtime_error);
+}
+
+}  // namespace
+}  // namespace fovea
+
+namespace fovea {
+namespace {
+
+const Articulation* part_of(const SceneSnapshot& s, std::uint16_t entity, std::uint8_t part) {
+    const EntityState* e = find_entity(s, entity);
+    if (e == nullptr) {
+        return nullptr;
+    }
+    for (const Articulation& a : e->parts) {
+        if (a.part == part) {
+            return &a;
+        }
+    }
+    return nullptr;
+}
+
+// Articulated Part Control (D-063): a part's values set where enabled, kept
+// where not; shown or hidden every packet; gone with its entity.
+TEST(CigiAdapter, ArticulatedPartsAreSetWhereEnabled) {
+    auto scene = std::make_unique<SceneState>();
+    CigiAdapter adapter(CigiAdapterOptions{});
+    Host host(adapter.port());
+    start_operating(adapter, *scene, host);
+    cigi::ArticulatedPartControl a;
+    a.entity_id = 0;
+    a.part_id = 1;
+    a.part_enable = true;
+    a.yaw_enable = true;
+    a.yaw_deg = 90.0F;
+    a.z_offset_enable = true;
+    a.z_offset_m = -0.5F;
+    a.pitch_deg = 33.0F;  // not enabled: not taken
+    host.send(message_of(operate(1), entity(0, 34.6, -86.7, 500.0), a));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 2; }));
+    const Articulation* p = part_of(scene->latest(), 0, 1);
+    ASSERT_NE(p, nullptr);
+    EXPECT_TRUE(p->enabled);
+    EXPECT_DOUBLE_EQ(p->angles.yaw_deg, 90.0);
+    EXPECT_DOUBLE_EQ(p->angles.pitch_deg, 0.0);
+    EXPECT_DOUBLE_EQ(p->offset_m.z, -0.5);
+
+    // Only pitch now: yaw and the offset kept; the part hidden.
+    cigi::ArticulatedPartControl b;
+    b.entity_id = 0;
+    b.part_id = 1;
+    b.part_enable = false;
+    b.pitch_enable = true;
+    b.pitch_deg = -10.0F;
+    host.send(message_of(operate(2), entity(0, 34.6, -86.7, 500.0), b));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 3; }));
+    p = part_of(scene->latest(), 0, 1);
+    ASSERT_NE(p, nullptr);
+    EXPECT_FALSE(p->enabled);
+    EXPECT_DOUBLE_EQ(p->angles.yaw_deg, 90.0);
+    EXPECT_DOUBLE_EQ(p->angles.pitch_deg, -10.0);
+    EXPECT_DOUBLE_EQ(p->offset_m.z, -0.5);
+    EXPECT_EQ(adapter.stats().articulations, 2U);
+
+    // Destroyed: its parts go with it; made again, it starts afresh.
+    cigi::EntityControl gone = entity(0, 34.6, -86.7, 500.0);
+    gone.entity_state = cigi::EntityState::destroyed;
+    host.send(message_of(operate(3), gone));
+    host.send(message_of(operate(4), entity(0, 34.6, -86.7, 500.0)));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 5; }));
+    EXPECT_EQ(part_of(scene->latest(), 0, 1), nullptr);
+}
+
+// The short form: each DOF Select's value to its part, the second last (so
+// it wins on the same one), Not Used ignoring its value and enable; parts
+// of an entity the IG doesn't have counted, not made; an entity's parts
+// past kMaxArticulations counted.
+TEST(CigiAdapter, ShortArticulatedPartsAndTheirLimits) {
+    auto scene = std::make_unique<SceneState>();
+    CigiAdapter adapter(CigiAdapterOptions{});
+    Host host(adapter.port());
+    start_operating(adapter, *scene, host);
+    cigi::ShortArticulatedPartControl s;
+    s.entity_id = 0;
+    s.part_id_1 = 2;
+    s.part_id_2 = 2;
+    s.dof_select_1 = cigi::DofSelect::roll;
+    s.dof_select_2 = cigi::DofSelect::roll;
+    s.part_enable_1 = true;
+    s.part_enable_2 = true;
+    s.dof_1 = 10.0F;
+    s.dof_2 = 20.0F;
+    cigi::ShortArticulatedPartControl unused;
+    unused.entity_id = 0;
+    unused.part_id_1 = 3;
+    unused.dof_select_1 = cigi::DofSelect::not_used;
+    unused.part_enable_1 = false;
+    unused.part_id_2 = 4;
+    unused.dof_select_2 = cigi::DofSelect::x_offset;
+    unused.part_enable_2 = true;
+    unused.dof_2 = 1.25F;
+    cigi::ShortArticulatedPartControl stranger = s;
+    stranger.entity_id = 9;  // no such entity
+    host.send(message_of(operate(1), entity(0, 34.6, -86.7, 500.0), s, unused, stranger));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 2; }));
+    const SceneSnapshot& snap = scene->latest();
+    const Articulation* two = part_of(snap, 0, 2);
+    ASSERT_NE(two, nullptr);
+    EXPECT_DOUBLE_EQ(two->angles.roll_deg, 20.0);  // the last in
+    EXPECT_TRUE(two->enabled);
+    EXPECT_EQ(part_of(snap, 0, 3), nullptr);  // Not Used: nothing made
+    const Articulation* four = part_of(snap, 0, 4);
+    ASSERT_NE(four, nullptr);
+    EXPECT_DOUBLE_EQ(four->offset_m.x, 1.25);
+    EXPECT_EQ(part_of(snap, 9, 2), nullptr);
+    EXPECT_EQ(adapter.stats().articulations_unknown_entity, 2U);  // both of the stranger's
+
+    // Parts 10 to 19 on entity 0: two there already, six more fit.
+    std::vector<cigi::ArticulatedPartControl> many;
+    for (std::uint8_t id = 10; id < 20; ++id) {
+        cigi::ArticulatedPartControl a;
+        a.entity_id = 0;
+        a.part_id = id;
+        a.part_enable = true;
+        many.push_back(a);
+    }
+    Bytes msg(cigi::kIgControlSize + many.size() * cigi::kArticulatedPartControlSize);
+    std::size_t at = cigi::encode(operate(2), msg);
+    for (const auto& a : many) {
+        at += cigi::encode(a, std::span(msg).subspan(at));
+    }
+    host.send(msg);
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 3; }));
+    EXPECT_EQ(find_entity(scene->latest(), 0)->parts.size(), kMaxArticulations);
+    EXPECT_EQ(adapter.stats().articulations_full, 4U);
+
+    // The short form's enable hides its part.
+    cigi::ShortArticulatedPartControl hide;
+    hide.part_id_1 = 2;
+    hide.dof_select_1 = cigi::DofSelect::roll;
+    hide.part_enable_1 = false;
+    hide.dof_1 = 30.0F;
+    host.send(message_of(operate(3), hide));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 4; }));
+    EXPECT_FALSE(part_of(scene->latest(), 0, 2)->enabled);
+
+    // Standby: every entity goes, its parts with it.
+    cigi::IgControl standby = operate(4);
+    standby.ig_mode = cigi::IgMode::reset_standby;
+    host.send(message_of(standby));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return scene->latest().entities.empty(); }));
+    start_operating(adapter, *scene, host);
+    host.send(message_of(operate(5), entity(0, 34.6, -86.7, 500.0)));
+    ASSERT_TRUE(
+        poll_until(adapter, *scene, [&] { return find_entity(scene->latest(), 0) != nullptr; }));
+    EXPECT_TRUE(find_entity(scene->latest(), 0)->parts.empty());
 }
 
 }  // namespace
