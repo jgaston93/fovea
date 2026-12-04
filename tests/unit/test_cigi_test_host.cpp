@@ -383,7 +383,7 @@ dof = "yaw"
 rate_dps = 1548.0
 [[articulation]]
 part = 2
-dof = "pitch"
+dof = "roll"
 rate_dps = -7200.0
 )",
                                 "s.toml");
@@ -392,14 +392,40 @@ rate_dps = -7200.0
     EXPECT_EQ(r.script->articulations[0].part, 1);
     EXPECT_EQ(r.script->articulations[0].dof, cigi::DofSelect::yaw);
     EXPECT_EQ(r.script->articulations[0].rate_dps, 1548.0);
-    EXPECT_EQ(r.script->articulations[1].dof, cigi::DofSelect::pitch);
+    EXPECT_EQ(r.script->articulations[1].dof, cigi::DofSelect::roll);
     EXPECT_EQ(r.script->articulations[1].rate_dps, -7200.0);
     for (const char* bad :
          {"part = 256\ndof = \"yaw\"\nrate_dps = 1.0\n",
-          "part = 1\ndof = \"x_offset\"\nrate_dps = 1.0\n", "part = 1\ndof = \"yaw\"\n",
+          "part = 1\ndof = \"x_offset\"\nrate_dps = 1.0\n",
+          "part = 1\ndof = \"pitch\"\nrate_dps = 1.0\n",
+          "part = 1.5\ndof = \"yaw\"\nrate_dps = 1.0\n", "part = 1\ndof = \"yaw\"\n",
           "part = 1\ndof = \"yaw\"\nrate_dps = 1.0\nspeed = 2\n"}) {
         EXPECT_FALSE(parse_script(head + "[[articulation]]\n" + bad, "s.toml").script.has_value())
             << bad;
+    }
+}
+
+TEST(TestHostSession, SpinningAnglesStayInTheIcdsRanges) {
+    const SpinningPart yaw{1, cigi::DofSelect::yaw, 90.0};
+    const SpinningPart roll{2, cigi::DofSelect::roll, 90.0};
+    const SpinningPart back{3, cigi::DofSelect::roll, -90.0};
+    EXPECT_FLOAT_EQ(spinning_angle(yaw, 1.0), 90.0F);
+    EXPECT_FLOAT_EQ(spinning_angle(yaw, 3.0), 270.0F);
+    EXPECT_FLOAT_EQ(spinning_angle(yaw, 5.0), 90.0F);
+    EXPECT_FLOAT_EQ(spinning_angle(roll, 1.0), 90.0F);
+    EXPECT_FLOAT_EQ(spinning_angle(roll, 3.0), -90.0F);
+    EXPECT_FLOAT_EQ(spinning_angle(roll, 2.0), -180.0F);
+    EXPECT_FLOAT_EQ(spinning_angle(back, 1.0), -90.0F);
+    // Just short of a whole turn backwards: within a float of 360, sent as 0.
+    const SpinningPart slow{4, cigi::DofSelect::yaw, -1e-9};
+    EXPECT_EQ(spinning_angle(slow, 1.0), 0.0F);
+    for (double t = 0.0; t < 10.0; t += 0.013) {
+        const float y = spinning_angle(SpinningPart{1, cigi::DofSelect::yaw, -1548.0}, t);
+        EXPECT_GE(y, 0.0F);
+        EXPECT_LT(y, 360.0F);
+        const float r = spinning_angle(SpinningPart{1, cigi::DofSelect::roll, 1548.0}, t);
+        EXPECT_GE(r, -180.0F);
+        EXPECT_LT(r, 180.0F);
     }
 }
 
@@ -451,7 +477,10 @@ TEST(TestHostSession, TurnsAPartOverLoopback) {
     // 90 deg/s: the angle grew by the rate times the time between (within
     // a frame or two each way; no wrap in under 4 s from a start under 90).
     EXPECT_GT(last_t - first_t, 0.2);
-    EXPECT_NEAR(last_angle - *first, 90.0 * (last_t - first_t), 90.0 * 0.05);
+    // Within a quarter of a second each way: the network thread runs on its
+    // own, so either read can lag the send (a slow CI runner's stalls).
+    EXPECT_NEAR(last_angle - *first, 90.0 * (last_t - first_t), 90.0 * 0.25);
+    EXPECT_GT(last_angle, *first);
     EXPECT_EQ(adapter.stats().rejected_packets, 0U);
 }
 

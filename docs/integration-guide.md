@@ -46,6 +46,8 @@ geoid_height_m = -29.55      # the geoid above the WGS-84 ellipsoid: must match 
 |---|---|---|---|
 | IG Control (1) | 4.1.1, p. 42 | host → IG | IG mode, frame number, timestamp, smoothing |
 | Entity Control (2) | 4.1.2, p. 48 | host → IG | positions entities; entity 0 carries the views |
+| Articulated Part Control (6) | 4.1.6, p. 71 | host → IG | an entity's parts: offsets, angles, shown (D-063) |
+| Short Articulated Part Control (7) | 4.1.7, p. 75 | host → IG | the same, one or two values at a time |
 | Celestial Sphere Control (9) | 4.1.9, p. 82 | host → IG | date and time, and whether time runs |
 | Atmosphere Control (10) | 4.1.10, p. 85 | host → IG | global visibility |
 | Weather Control (12) | 4.1.12, p. 100 | host → IG | global fog, cloud, rain and snow layers |
@@ -60,7 +62,7 @@ Every other packet is skipped by its size field. A host can send its full set wi
 
 - **Entity Control** gives an entity's geodetic position, with altitude above mean sea level, and its yaw, pitch and roll. The first one creates the entity; Entity State Destroyed removes it.
 - **The views ride entity 0** by default. Each channel adds its own eye offset and view rotation in the entity's body axes (`[[channel]] eye_offset`, `view_rotation`). A channel's `entity` key picks another entity. A channel with an `observer` table (D-057) watches its entity from outside instead, steered by the operator from Fovea's keyboard and mouse: orbiting it at a bearing from north, tethered behind or beside it at a bearing from its heading, or straight above it, north up (`config/channels.example.toml` has the keys and the controls). The host sends nothing more for it. An `[[entity_model]]` table draws a model (a `.glb`) at an entity in observer channels, so the operator sees the aircraft itself (D-059).
-- **Articulated Part Control and Short Articulated Part Control** (D-063) set an entity's articulated parts: each part's offsets along and angles about its own axes, applied where the packet enables them, and whether it's shown (every full packet; in the short form, for each DOF Select that isn't Not Used, the second winning over the first). They're kept until changed, and go with their entity. Up to 8 parts an entity; parts of an entity the IG doesn't have yet are counted and dropped, so send Entity Control first. They aren't drawn yet: a model's parts arrive in D-063's second step.
+- **Articulated Part Control and Short Articulated Part Control** (D-063) set an entity's articulated parts: each part's offsets along and angles about its own axes, applied where the packet enables them, and whether it's shown (every full packet; in the short form, for each DOF Select that isn't Not Used, the second winning over the first). They're kept until changed, and go with their entity. A DOF Select of 7 (undefined) rejects the packet; angles outside the ICD's ranges are taken as they are. Up to 8 parts an entity; parts of an entity the IG doesn't have yet are counted and dropped, so send Entity Control first. They aren't drawn yet: a model's parts arrive in D-063's second step.
 - **Other entities are tracked but not drawn yet** (milestone 9). Their HAT/HOT entity-point requests work.
 - **Attached (child) entities** are counted but not supported yet (#20). A top-level entity that becomes attached stops being drawn or ridden.
 - **The entity table holds 1,024.** New entities beyond that are dropped.

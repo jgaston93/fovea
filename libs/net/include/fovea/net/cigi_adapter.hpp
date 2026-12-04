@@ -114,8 +114,8 @@ struct CigiAdapterOptions {
 // Counts since the adapter started. Read them on the network thread, or
 // after it stops.
 struct CigiAdapterStats {
-    std::uint64_t messages = 0;                      // host messages applied
-    std::uint64_t articulations = 0;                 // articulated parts set (D-063)
+    std::uint64_t messages = 0;       // host messages applied
+    std::uint64_t articulations = 0;  // parts set (D-063): one a full packet, one each short DOF
     std::uint64_t articulations_unknown_entity = 0;  // for an entity the IG doesn't have
     std::uint64_t articulations_full = 0;  // an entity's parts all taken (kMaxArticulations)
     std::uint64_t rejected_messages = 0;   // malformed, or not starting with a valid IG Control

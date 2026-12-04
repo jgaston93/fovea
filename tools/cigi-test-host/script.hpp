@@ -48,7 +48,7 @@
 //
 //   [[articulation]]
 //   part = 1                # Articulated Part ID
-//   dof = "yaw"             # yaw, pitch or roll
+//   dof = "yaw"             # yaw or roll (pitch's range, +-90, can't turn)
 //   rate_dps = 1548.0       # deg/s (a main rotor at 258 rpm)
 
 #include <cstdint>
@@ -58,6 +58,7 @@
 #include <vector>
 
 #include "flight.hpp"
+#include "fovea/core/scene.hpp"
 #include "fovea/net/cigi.hpp"
 
 namespace fovea::test_host {
@@ -88,10 +89,8 @@ struct Script {
     std::vector<Segment> segments;
     std::vector<EnvironmentChange> environment;  // one for each segment
     bool loop = true;
-    std::vector<SpinningPart> articulations;  // at most kMaxArticulations
+    std::vector<SpinningPart> articulations;  // at most fovea::kMaxArticulations
 };
-
-inline constexpr std::size_t kMaxArticulations = 8;
 
 struct ScriptResult {
     std::optional<Script> script;     // set when there are no errors

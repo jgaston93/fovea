@@ -114,22 +114,13 @@ void Session::send_frame(const FlightState& state, LocalTime t) {
             a.entity_id = 0;
             a.part_id = part.part;
             a.part_enable = true;
-            double wrapped = std::fmod(part.rate_dps * since_s, 360.0);
-            wrapped += wrapped < 0.0 ? 360.0 : 0.0;
-            const auto angle = static_cast<float>(wrapped);
-            switch (part.dof) {
-                case cigi::DofSelect::pitch:
-                    a.pitch_enable = true;
-                    a.pitch_deg = angle;
-                    break;
-                case cigi::DofSelect::roll:
-                    a.roll_enable = true;
-                    a.roll_deg = angle;
-                    break;
-                default:
-                    a.yaw_enable = true;
-                    a.yaw_deg = angle;
-                    break;
+            const float angle = spinning_angle(part, since_s);
+            if (part.dof == cigi::DofSelect::roll) {
+                a.roll_enable = true;
+                a.roll_deg = angle;
+            } else {
+                a.yaw_enable = true;
+                a.yaw_deg = angle;
             }
             n += cigi::encode(a, std::span(out).subspan(n), swap_);
         }
@@ -148,6 +139,19 @@ void Session::send_frame(const FlightState& state, LocalTime t) {
         ++stats_.messages_sent;
         sent_[host_frame_ % sent_.size()] = t;
     }
+}
+
+float spinning_angle(const SpinningPart& part, double since_s) {
+    double wrapped = std::fmod(part.rate_dps * since_s, 360.0);
+    wrapped += wrapped < 0.0 ? 360.0 : 0.0;
+    auto angle = static_cast<float>(wrapped);
+    if (angle >= 360.0F) {
+        angle = 0.0F;  // a hair under 360, rounded up
+    }
+    if (part.dof == cigi::DofSelect::roll && angle >= 180.0F) {
+        angle -= 360.0F;
+    }
+    return angle;
 }
 
 void Session::set_articulations(const std::vector<SpinningPart>& parts) {

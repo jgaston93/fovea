@@ -370,18 +370,21 @@ ScriptResult parse_script(const std::string& text, const std::string& source) {
                 const std::string where = "articulation " + std::to_string(i + 1);
                 r.check_keys(t, {"part", "dof", "rate_dps"}, where);
                 SpinningPart a;
-                a.part = static_cast<std::uint8_t>(
-                    r.number(t, "part", where, 0.0, 255.0, std::nullopt).value_or(0.0));
+                const double part =
+                    r.number(t, "part", where, 0.0, 255.0, std::nullopt).value_or(0.0);
+                if (part != std::floor(part)) {
+                    r.error(t.get("part")->source(),
+                            "'part' in " + where + " must be a whole number");
+                }
+                a.part = static_cast<std::uint8_t>(part);
                 if (const auto dof = r.string(t, "dof", where)) {
                     if (*dof == "yaw") {
                         a.dof = cigi::DofSelect::yaw;
-                    } else if (*dof == "pitch") {
-                        a.dof = cigi::DofSelect::pitch;
                     } else if (*dof == "roll") {
                         a.dof = cigi::DofSelect::roll;
                     } else {
                         r.error(t.get("dof")->source(),
-                                "'dof' in " + where + R"( must be "yaw", "pitch" or "roll")");
+                                "'dof' in " + where + R"( must be "yaw" or "roll")");
                     }
                 }
                 a.rate_dps =

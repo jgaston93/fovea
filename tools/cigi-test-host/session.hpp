@@ -29,6 +29,10 @@ struct SessionStats {
     double round_trip_max_ms = 0.0;
 };
 
+// A spinning part's angle `since_s` after the session started: its rate
+// times the time, in the ICD's range (p. 73): yaw [0, 360), roll [-180, 180).
+float spinning_angle(const SpinningPart& part, double since_s);
+
 class Session {
 public:
     // Binds `local_port` (0: any free port) on `local_address` (0: all).
@@ -50,7 +54,8 @@ public:
 
     // Entity 0's parts turning steadily (D-063), sent with entity 0 in
     // every message from now on: each angle its rate times the time since
-    // the session started, in [0, 360).
+    // the session started, in the ICD's range (yaw [0, 360), roll
+    // [-180, 180)).
     void set_articulations(const std::vector<SpinningPart>& parts);
 
     // Waits up to `timeout_ms` for a Start of Frame and reads it (and any

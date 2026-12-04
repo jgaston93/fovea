@@ -778,7 +778,18 @@ TEST(CigiAdapter, SteadyStateAllocatesNothing) {
     options.host = UdpEndpoint{kLoopback, host_socket.local_port()};
     CigiAdapter adapter(options, &frames);
     Host host(adapter.port());
-    const Bytes message = host_message(operate(), {entity(0, 1.0, 2.0, 3.0)});
+    // Entity 0 and its parts (D-063), full and short.
+    cigi::ArticulatedPartControl part;
+    part.part_id = 1;
+    part.part_enable = true;
+    part.yaw_enable = true;
+    part.yaw_deg = 45.0F;
+    cigi::ShortArticulatedPartControl brief;
+    brief.part_id_1 = 2;
+    brief.dof_select_1 = cigi::DofSelect::roll;
+    brief.part_enable_1 = true;
+    brief.dof_1 = 10.0F;
+    const Bytes message = message_of(operate(), entity(0, 1.0, 2.0, 3.0), part, brief);
     std::array<std::uint8_t, 64> drain{};
     auto round = [&](std::uint64_t frame) {
         host.send(message);
@@ -798,6 +809,7 @@ TEST(CigiAdapter, SteadyStateAllocatesNothing) {
     // test's, made before counting.
     EXPECT_EQ(counter.count(), 0U);
     EXPECT_EQ(adapter.stats().messages, 52U);
+    EXPECT_EQ(adapter.stats().articulations, 2U * 51U);
 }
 
 TEST(HostThread, RunsTheAdapterUntilStopped) {
@@ -941,7 +953,8 @@ TEST(CigiAdapter, ShortArticulatedPartsAndTheirLimits) {
     const Articulation* two = part_of(snap, 0, 2);
     ASSERT_NE(two, nullptr);
     EXPECT_DOUBLE_EQ(two->angles.roll_deg, 20.0);  // the last in
-    EXPECT_EQ(part_of(snap, 0, 3), nullptr);       // Not Used: nothing made
+    EXPECT_TRUE(two->enabled);
+    EXPECT_EQ(part_of(snap, 0, 3), nullptr);  // Not Used: nothing made
     const Articulation* four = part_of(snap, 0, 4);
     ASSERT_NE(four, nullptr);
     EXPECT_DOUBLE_EQ(four->offset_m.x, 1.25);
@@ -966,6 +979,27 @@ TEST(CigiAdapter, ShortArticulatedPartsAndTheirLimits) {
     ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 3; }));
     EXPECT_EQ(find_entity(scene->latest(), 0)->parts.size(), kMaxArticulations);
     EXPECT_EQ(adapter.stats().articulations_full, 4U);
+
+    // The short form's enable hides its part.
+    cigi::ShortArticulatedPartControl hide;
+    hide.part_id_1 = 2;
+    hide.dof_select_1 = cigi::DofSelect::roll;
+    hide.part_enable_1 = false;
+    hide.dof_1 = 30.0F;
+    host.send(message_of(operate(3), hide));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return adapter.stats().messages == 4; }));
+    EXPECT_FALSE(part_of(scene->latest(), 0, 2)->enabled);
+
+    // Standby: every entity goes, its parts with it.
+    cigi::IgControl standby = operate(4);
+    standby.ig_mode = cigi::IgMode::reset_standby;
+    host.send(message_of(standby));
+    ASSERT_TRUE(poll_until(adapter, *scene, [&] { return scene->latest().entities.empty(); }));
+    start_operating(adapter, *scene, host);
+    host.send(message_of(operate(5), entity(0, 34.6, -86.7, 500.0)));
+    ASSERT_TRUE(
+        poll_until(adapter, *scene, [&] { return find_entity(scene->latest(), 0) != nullptr; }));
+    EXPECT_TRUE(find_entity(scene->latest(), 0)->parts.empty());
 }
 
 }  // namespace

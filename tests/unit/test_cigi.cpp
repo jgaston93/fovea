@@ -941,12 +941,37 @@ TEST(Cigi, ArticulatedPartControlMatchesTheIcdInBothOrders) {
     Bytes bytes = articulated_part([](auto v) { return be(v); });
     bytes[5] = static_cast<std::uint8_t>(bytes[5] | 0x80U);
     bytes[6] = 0xFF;
+    bytes[7] = 0xFF;
     const auto a = decode_articulated_part_control(bytes, needs_swap_from_big_endian());
     ASSERT_TRUE(a.has_value());
     std::array<std::uint8_t, 32> out{};
     ASSERT_EQ(encode(*a, out, needs_swap_from_big_endian()), 32U);
     EXPECT_EQ(out[5], 0b0101'0101);
     EXPECT_EQ(out[6], 0);
+    EXPECT_EQ(out[7], 0);
+}
+
+// Each of byte 5's flags alone (Figure 50, p. 71): bit n sets that flag and
+// no other, and encodes back to bit n alone.
+TEST(Cigi, ArticulatedPartFlagsEachHaveTheirBit) {
+    const auto flags = [](const ArticulatedPartControl& a) {
+        return std::array<bool, 7>{a.part_enable,     a.x_offset_enable, a.y_offset_enable,
+                                   a.z_offset_enable, a.roll_enable,     a.pitch_enable,
+                                   a.yaw_enable};
+    };
+    for (unsigned bit = 0; bit < 7; ++bit) {
+        Bytes bytes = articulated_part([](auto v) { return be(v); });
+        bytes[5] = static_cast<std::uint8_t>(1U << bit);
+        const auto a = decode_articulated_part_control(bytes, needs_swap_from_big_endian());
+        ASSERT_TRUE(a.has_value());
+        const auto f = flags(*a);
+        for (unsigned i = 0; i < 7; ++i) {
+            EXPECT_EQ(f[i], i == bit) << "bit " << bit << ", flag " << i;
+        }
+        std::array<std::uint8_t, 32> out{};
+        ASSERT_EQ(encode(*a, out, false), 32U);
+        EXPECT_EQ(out[5], 1U << bit);
+    }
 }
 
 TEST(Cigi, ShortArticulatedPartControlMatchesTheIcdInBothOrders) {
@@ -969,6 +994,16 @@ TEST(Cigi, ShortArticulatedPartControlMatchesTheIcdInBothOrders) {
         ASSERT_EQ(encode(*a, out, swap), 16U);
         EXPECT_EQ(Bytes(out.begin(), out.end()), bytes);
     }
+    {
+        // Byte 7, reserved: ignored on the way in, sent as zero.
+        Bytes bytes = short_articulated_part([](auto v) { return be(v); });
+        bytes[7] = 0xFF;
+        const auto a = decode_short_articulated_part_control(bytes, needs_swap_from_big_endian());
+        ASSERT_TRUE(a.has_value());
+        std::array<std::uint8_t, 16> out{};
+        ASSERT_EQ(encode(*a, out, false), 16U);
+        EXPECT_EQ(out[7], 0);
+    }
     // DOF Select 7 is undefined (Table 13): either one rejects the packet.
     for (const unsigned shift : {0U, 3U}) {
         Bytes bytes = short_articulated_part([](auto v) { return be(v); });
@@ -976,6 +1011,28 @@ TEST(Cigi, ShortArticulatedPartControlMatchesTheIcdInBothOrders) {
         EXPECT_FALSE(
             decode_short_articulated_part_control(bytes, needs_swap_from_big_endian()).has_value());
     }
+}
+
+TEST(Cigi, ArticulatedPartPacketsAllocateNothing) {
+    const Bytes message = cat({kIgControlBigEndian, articulated_part([](auto v) { return be(v); }),
+                               short_articulated_part([](auto v) { return be(v); })});
+    std::array<std::uint8_t, 32> out{};
+    std::size_t decoded = 0;
+    const test::AllocationCounter counter;
+    for (int i = 0; i < 100; ++i) {
+        MessageReader reader(message, kIgControlId);
+        MessageReader::Packet p;
+        while (reader.next(p)) {
+            if (const auto a = decode_articulated_part_control(p.bytes, reader.swapped())) {
+                decoded += encode(*a, out) > 0 ? 1U : 0U;
+            }
+            if (const auto a = decode_short_articulated_part_control(p.bytes, reader.swapped())) {
+                decoded += encode(*a, out) > 0 ? 1U : 0U;
+            }
+        }
+    }
+    EXPECT_EQ(counter.count(), 0U);
+    EXPECT_EQ(decoded, 200U);
 }
 
 TEST(Cigi, ArticulatedPartPacketsNeedTheirSize) {
