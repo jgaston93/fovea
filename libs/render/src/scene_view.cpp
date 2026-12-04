@@ -221,6 +221,17 @@ PartMotion part_motion(const DMat3& axes, const Articulation& a) {
     return m;
 }
 
+std::uint32_t blur_copies(const Articulation& a, double frame_period_s, double radius_m) {
+    const double rate = std::max({std::abs(a.rate_dps.yaw_deg), std::abs(a.rate_dps.pitch_deg),
+                                  std::abs(a.rate_dps.roll_deg)});
+    const double arc = glm::radians(rate * std::max(frame_period_s, 0.0)) * std::max(radius_m, 0.0);
+    if (!(arc > kBlurArcM)) {
+        return 1;  // NaN too
+    }
+    return static_cast<std::uint32_t>(
+        std::min(std::ceil(arc / kBlurArcM), static_cast<double>(kMaxBlurCopies)));
+}
+
 std::size_t entity_poses(const SceneSnapshot& snapshot, LocalTime at,
                          std::span<const EntityModelConfig> models, std::span<EntityPose> out) {
     std::size_t n = 0;

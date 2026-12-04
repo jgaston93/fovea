@@ -1558,9 +1558,9 @@ void TerrainGpu::draw_tiles(VkCommandBuffer cmd, std::uint32_t slot, std::uint32
     vkCmdDrawIndexed(cmd, index_count_, drawn, 0, 0, base);
 }
 
-void TerrainGpu::set_entity_poses(std::span<const EntityPose> poses) {
+void TerrainGpu::set_entity_poses(std::span<const EntityPose> poses, double frame_period_s) {
     if (models_) {
-        models_->set_entity_poses(poses);
+        models_->set_entity_poses(poses, frame_period_s);
     }
 }
 

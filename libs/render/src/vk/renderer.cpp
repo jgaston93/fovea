@@ -2417,7 +2417,7 @@ std::span<const EntityModelConfig> Renderer::entity_models() const {
 
 void Renderer::set_entity_poses(std::span<const EntityPose> poses) {
     if (impl_->terrain) {
-        impl_->terrain->set_entity_poses(poses);
+        impl_->terrain->set_entity_poses(poses, impl_->frame_period_s);
     }
 }
 

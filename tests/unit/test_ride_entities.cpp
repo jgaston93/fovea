@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -568,6 +569,29 @@ TEST(PartMotion, TurnsAboutThePartsOwnAxesInTheIcdsOrder) {
     a.angles = Euler{};
     a.offset_m = DVec3(0.0, 0.0, 1.0);  // down along its own z: the model's right
     EXPECT_TRUE(near(part_motion(rolled, a).shift, -left));
+}
+
+// A spinning part's blur copies (D-065): one per 0.25 m its farthest point
+// travels in a frame, at its fastest axis's rate, at most 32; none below a
+// step.
+TEST(PartBlur, CopiesFollowTheTipsTravelInAFrame) {
+    Articulation a;
+    EXPECT_EQ(blur_copies(a, 1.0 / 60.0, 8.18), 1U);  // still
+    // A tip 1 m out turning 0.25 m a frame (14.32 deg): one step, no blur.
+    a.rate_dps = Euler{glm::degrees(0.25) * 60.0, 0.0, 0.0};
+    EXPECT_EQ(blur_copies(a, 1.0 / 60.0, 1.0 - 1e-9), 1U);
+    // A main rotor at 258 rpm, 8.18 m: 25.8 deg, its tip 3.68 m.
+    a.rate_dps = Euler{1548.0, 0.0, 0.0};
+    EXPECT_EQ(blur_copies(a, 1.0 / 60.0, 8.18), 15U);
+    // A tail rotor, 1.34 m, about its pitch, backwards: 119 deg, 2.78 m.
+    a.rate_dps = Euler{0.0, -7140.0, 0.0};
+    EXPECT_EQ(blur_copies(a, 1.0 / 60.0, 1.34), 12U);
+    a.rate_dps = Euler{0.0, 0.0, 36000.0};  // far past: the most
+    EXPECT_EQ(blur_copies(a, 1.0 / 60.0, 8.18), kMaxBlurCopies);
+    a.rate_dps = Euler{1548.0, 0.0, 0.0};
+    EXPECT_EQ(blur_copies(a, 1.0 / 30.0, 8.18), 30U);  // a longer frame, a longer turn
+    a.rate_dps = Euler{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
+    EXPECT_EQ(blur_copies(a, 1.0 / 60.0, 8.18), 1U);
 }
 
 }  // namespace
