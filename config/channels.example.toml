@@ -151,6 +151,18 @@ frustum = { left = -30.0, right = 30.0, top = 17.0, bottom = -17.0 }
 # (docs/integration-guide.md, "Particle volumes"), drawn in every view.
 # Leave it out and nothing listens. Origins' MSL heights use [host]'s
 # geoid_height_m.
+# Other simulations' entities over DIS (D-066; IEEE 1278.1-2012), beside the
+# host's CIGI: kept by their Entity State PDUs, removed when deactivated or
+# silent for their timeout. Leave it out and nothing listens.
+# [dis]
+# port = 3000                  # the exercise's DIS port
+# exercise = 1                 # the DIS exercise read; others' PDUs are skipped
+# listen_address = "192.168.1.20"   # this interface only (left out: every interface)
+# group = "239.1.2.3"          # a multicast group to join (left out: unicast and broadcast)
+# timeout_s = 12               # an entity not heard of for this long goes (the standard's default)
+# stationary_timeout_s = 144   # likewise for one whose dead reckoning is Static
+# capacity = 1024              # the most entities kept
+
 # [particles]
 # port = 47102                 # required: where the puff stream arrives
 # listen_address = "127.0.0.1" # listen on this address only (left out: every interface)

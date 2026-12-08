@@ -47,6 +47,7 @@
 #include "fovea/core/observer.hpp"
 #include "fovea/core/scene.hpp"
 #include "fovea/net/cigi_adapter.hpp"
+#include "fovea/net/dis_adapter.hpp"
 #include "fovea/net/host_thread.hpp"
 #include "fovea/net/poll_thread.hpp"
 #include "fovea/net/puff_adapter.hpp"
@@ -273,6 +274,24 @@ void print_particle_stats(const fovea::PuffAdapterStats& s) {
             "particles: %llu datagrams before their origin, %llu particles over the capacity, "
             "%llu origins over the table (dropped)\n",
             n(s.unknown_origin), n(s.table_full), n(s.origins_full));
+    }
+}
+
+// What the DIS link did, at exit (D-066).
+void print_dis_stats(const fovea::DisAdapterStats& s) {
+    const auto n = [](const std::atomic<std::uint64_t>& v) {
+        return static_cast<unsigned long long>(v.load(std::memory_order_relaxed));
+    };
+    std::printf(
+        "DIS: %llu datagrams, %llu PDUs (%llu rejected, %llu of other exercises, %llu of other "
+        "versions, %llu of other types), %llu Entity State and %llu Entity State Update applied "
+        "(%llu stale, %llu updates before a state), %llu deactivated, %llu timed out; %llu "
+        "alive at the end\n",
+        n(s.datagrams), n(s.pdus), n(s.rejected), n(s.other_exercise), n(s.other_version),
+        n(s.other_types), n(s.entity_states), n(s.updates), n(s.stale), n(s.unknown_updates),
+        n(s.deactivated), n(s.timed_out), n(s.alive));
+    if (n(s.table_full) > 0) {
+        std::printf("DIS: %llu entities over the capacity (dropped)\n", n(s.table_full));
     }
 }
 
@@ -564,6 +583,9 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
     std::unique_ptr<fovea::ParticleState> particle_state;
     std::unique_ptr<fovea::PuffAdapter> puff_adapter;
     std::unique_ptr<fovea::PollThread> puff_thread;
+    std::unique_ptr<fovea::RemoteEntityState> remote_state;
+    std::unique_ptr<fovea::DisAdapter> dis_adapter;
+    std::unique_ptr<fovea::PollThread> dis_thread;
     std::unique_ptr<fovea::FrameLoop> loop;
     if (!options.stats.empty()) {
         stats_file.reset(std::fopen(options.stats.c_str(), "w"));
@@ -663,6 +685,37 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         puff_thread->start();
         loop_options.particles = particle_state.get();
     }
+    if (config.dis) {
+        // D-066: other simulations' entities, received and kept here.
+        const fovea::DisConfig& dc = *config.dis;
+        remote_state = std::make_unique<fovea::RemoteEntityState>(dc.capacity);
+        fovea::DisAdapterOptions dis_options;
+        dis_options.port = dc.port;
+        dis_options.address = dc.listen_address.value_or(0);
+        dis_options.group = dc.group.value_or(0);
+        dis_options.exercise = dc.exercise;
+        dis_options.timeout = std::chrono::milliseconds(std::llround(dc.timeout_s * 1000.0));
+        dis_options.stationary_timeout =
+            std::chrono::milliseconds(std::llround(dc.stationary_timeout_s * 1000.0));
+        try {
+            dis_adapter = std::make_unique<fovea::DisAdapter>(dis_options, *remote_state);
+        } catch (const std::runtime_error& e) {
+            (void)std::fprintf(stderr, "fovea: DIS on UDP port %u: %s\n", unsigned{dc.port},
+                               e.what());
+            return 1;
+        }
+        std::printf(
+            "DIS: exercise %u, listening on %s%s%s (receive buffer %zu KB), up to %u entities\n",
+            unsigned{dc.exercise},
+            fovea::format_endpoint({dc.group ? 0U : dis_options.address, dis_adapter->port()})
+                .c_str(),
+            dc.group ? ", group " : "",
+            dc.group ? fovea::format_endpoint({*dc.group, dis_adapter->port()}).c_str() : "",
+            dis_adapter->receive_buffer_bytes() / 1024, unsigned{dc.capacity});
+        dis_thread =
+            std::make_unique<fovea::PollThread>([a = dis_adapter.get()] { return a->poll(); });
+        dis_thread->start();
+    }
     loop = std::make_unique<fovea::FrameLoop>(*r, *scene_state, views, loop_options, stats.get());
     loop->start();
 
@@ -673,7 +726,8 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         // Rendering runs on its own thread; wake for events, or at least
         // every 100 ms to check the time limit and the threads' health.
         if (loop->failed() || (host_thread && host_thread->failed()) ||
-            (query_thread && query_thread->failed()) || (puff_thread && puff_thread->failed())) {
+            (query_thread && query_thread->failed()) || (puff_thread && puff_thread->failed()) ||
+            (dis_thread && dis_thread->failed())) {
             break;  // stop() below rethrows what went wrong
         }
         int timeout_ms = 100;
@@ -704,6 +758,15 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
             particle_error = std::current_exception();
         }
         print_particle_stats(puff_adapter->stats());
+    }
+    std::exception_ptr dis_error;
+    if (dis_thread) {
+        try {
+            dis_thread->stop();
+        } catch (...) {
+            dis_error = std::current_exception();
+        }
+        print_dis_stats(dis_adapter->stats());
     }
     if (host_thread) {
         std::exception_ptr host_error;
@@ -736,6 +799,9 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
     }
     if (render_error) {
         std::rethrow_exception(render_error);
+    }
+    if (dis_error) {
+        std::rethrow_exception(dis_error);  // a failed DIS thread stopped the IG
     }
     if (particle_error) {
         std::rethrow_exception(particle_error);  // a failed particle thread stopped the IG
@@ -986,9 +1052,9 @@ int run(const Options& options) {
         // D-056: the file read and every key checked, nothing opened (no
         // display, GPU, database or socket: the monitors, the database and
         // the ports are checked when it starts).
-        std::printf("%s is good: %zu channel(s)%s%s\n", options.config.c_str(),
+        std::printf("%s is good: %zu channel(s)%s%s%s\n", options.config.c_str(),
                     config.channels.size(), config.host ? ", a host" : "",
-                    config.particles ? ", particles" : "");
+                    config.particles ? ", particles" : "", config.dis ? ", DIS" : "");
         return 0;
     }
     if (options.headless || config.presenter == fovea::PresenterKind::offscreen) {

@@ -1,9 +1,12 @@
 # Host protocol adapters. Writes SceneState only; never includes render
 # headers. The CIGI 3.3 codec (D-013, D-014) is here, and the puff stream's
-# (D-039), whose adapter writes ParticleState.
+# (D-039), whose adapter writes ParticleState, and DIS's (D-066), whose
+# adapter writes RemoteEntityState.
 add_library(fovea_net STATIC
     src/cigi.cpp
     src/cigi_adapter.cpp
+    src/dis.cpp
+    src/dis_adapter.cpp
     src/host_thread.cpp
     src/puff_adapter.cpp
     src/puff_stream.cpp
