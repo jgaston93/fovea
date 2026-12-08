@@ -92,14 +92,15 @@ private:
     struct Held {
         RemoteEntity e;
         std::uint32_t timestamp = 0;  // the state's PDU's, for judging what's more current
+        std::uint8_t algorithm = 0;   // its Dead Reckoning Algorithm (Static: its timeout)
         LocalTime heard;
     };
+    std::chrono::milliseconds timeout_of(const Held& h) const noexcept;
     void apply_pdu(const dis::Header& h, std::span<const std::uint8_t> pdu, LocalTime t) noexcept;
     std::size_t find(std::uint64_t key) const noexcept;  // npos if absent
     void remove(std::size_t at) noexcept;
     static bool older(std::uint32_t timestamp, std::uint32_t held,
                       std::chrono::milliseconds window) noexcept;
-    std::chrono::milliseconds timeout_of(const RemoteEntity& e) const noexcept;
 
     static constexpr std::size_t npos = static_cast<std::size_t>(-1);
     static constexpr int kMaxDatagramsPerPoll = 256;

@@ -17,6 +17,19 @@
 
 namespace fovea {
 
+// How an entity is carried on between its states (D-067), as its sender
+// says: held, or moved by its velocity (and acceleration) in world or body
+// axes, its orientation turning at its angular velocity or fixed. Protocol-
+// neutral: an adapter maps its protocol's algorithm onto it (DIS's Annex E,
+// dis::motion_of).
+struct Motion {
+    enum class Axes : std::uint8_t { held, world, body };
+    Axes axes = Axes::held;
+    bool accelerating = false;  // second order in position: the acceleration used
+    bool turning = false;       // the orientation turns; else it stays as stated
+    bool operator==(const Motion&) const = default;
+};
+
 struct RemoteEntity {
     std::uint64_t key = 0;   // its identity on the network (DIS: site, application, entity)
     std::uint64_t type = 0;  // what it is (DIS: its Entity Type's seven fields, packed)
@@ -26,10 +39,10 @@ struct RemoteEntity {
     // to ECEF.
     DVec3 ecef{0.0};
     DQuat to_ecef{1.0, 0.0, 0.0, 0.0};
-    // Its motion, for dead reckoning (D-067): the algorithm's number (DIS's,
-    // 1 static to 9 FVB; 0 other), velocity and acceleration (world or body
-    // axes, as the algorithm says), angular velocity (body axes, rad/s).
-    std::uint8_t dead_reckoning = 0;
+    // Its motion, for dead reckoning (D-067): how it's carried on, its
+    // velocity and acceleration (world or body axes, as `motion` says), its
+    // angular velocity (body axes, rad/s).
+    Motion motion;
     Vec3 velocity{0.0F};
     Vec3 acceleration{0.0F};
     Vec3 angular_velocity{0.0F};

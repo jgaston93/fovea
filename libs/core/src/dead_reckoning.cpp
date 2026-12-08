@@ -50,9 +50,8 @@ Coefficients coefficients(double x) {
 
 DeadReckoned dead_reckon(const RemoteEntity& e, double dt_s) {
     DeadReckoned out{e.ecef, e.to_ecef};
-    const unsigned algorithm = e.dead_reckoning;
-    if (e.frozen || !(dt_s > 0.0) || algorithm < 2 || algorithm > 9) {
-        return out;  // static, frozen (5.3.2.3.5, p. 53), or unknown: held
+    if (e.frozen || e.motion.axes == Motion::Axes::held || !(dt_s > 0.0) || !std::isfinite(dt_s)) {
+        return out;  // frozen (5.3.2.3.5, p. 53), held, or no (finite) time: where it is
     }
     const double t = dt_s;
     const DVec3 v(e.velocity);
@@ -63,16 +62,18 @@ DeadReckoned dead_reckon(const RemoteEntity& e, double dt_s) {
     const DMat3 omega = skew(w);
     const DMat3 ww = outer(w);
     const DMat3 eye(1.0);
-    // DR: the body axes at t0 to those at t0 + t, world to body (E.7.2.4,
-    // p. 677): ((1 - cos)/|w|^2) w w^T + cos I - (sin/|w|) [w]x, each
-    // coefficient as k's times the power of t it carries.
+    // DR: body coordinates at t0 to body coordinates at t0 + t (E.7.2.3-4,
+    // pp. 676-677; R = DR R0 is then world to body at t0 + t):
+    // ((1 - cos)/|w|^2) w w^T + cos I - (sin/|w|) [w]x, each coefficient as
+    // k's times the power of t it carries.
     const DMat3 dr = (k.c1 * t * t) * ww + std::cos(x) * eye - (k.s1 * t) * omega;
-    const DMat3 b0 = glm::mat3_cast(e.to_ecef);  // body to world: R0 transposed
-    const bool rotating = algorithm == 3 || algorithm == 4 || algorithm == 7 || algorithm == 8;
-    if (algorithm <= 5) {
-        // World axes (Table E.1): P0 + V t (+ 1/2 A t^2 for 4, 5).
+    // Body to world: R0 transposed (a unit quaternion's; normalized, so a
+    // caller's rounding can't scale the path).
+    const DMat3 b0 = glm::mat3_cast(glm::normalize(e.to_ecef));
+    if (e.motion.axes == Motion::Axes::world) {
+        // World axes (Table E.1): P0 + V t (+ 1/2 A t^2, accelerating).
         out.ecef = e.ecef + v * t;
-        if (algorithm == 4 || algorithm == 5) {
+        if (e.motion.accelerating) {
             out.ecef += 0.5 * a * t * t;
         }
     } else {
@@ -83,14 +84,14 @@ DeadReckoned dead_reckon(const RemoteEntity& e, double dt_s) {
         //    + ((cos + |w|t sin - 1)/|w|^2) I + ((sin - |w|t cos)/|w|^3) [w]x.
         const DMat3 r1 = (k.c3 * t * t * t) * ww + (k.s1 * t) * eye + (k.c1 * t * t) * omega;
         DVec3 body = r1 * v;
-        if (algorithm == 8 || algorithm == 9) {
+        if (e.motion.accelerating) {
             const DMat3 r2 =
                 (k.f * t * t * t * t) * ww + (k.g * t * t) * eye + (k.h * t * t * t) * omega;
             body += r2 * a;
         }
         out.ecef = e.ecef + b0 * body;
     }
-    if (rotating) {
+    if (e.motion.turning) {
         // R = DR R0, world to body: body to world, B0 DR^T.
         out.to_ecef = glm::normalize(glm::quat_cast(b0 * glm::transpose(dr)));
     }
