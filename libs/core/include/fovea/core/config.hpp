@@ -141,6 +141,20 @@ struct HostConfig {
     double geoid_height_m = 0.0;
 };
 
+// A model for remote entities of a type (D-068): the type, an opaque 64-bit
+// key (DIS's seven Entity Type fields), matches where (type & mask) ==
+// value. The model's origin goes `offset_m` from the entity's (its body
+// axes); without one, the model's bounds' centre goes at the entity's
+// origin (DIS's: the centre of its bounding volume, IEEE 1278.1-2012
+// 1.6.3.2, p. 4).
+struct RemoteModelConfig {
+    std::uint64_t value = 0;
+    std::uint64_t mask = 0;
+    std::filesystem::path file;
+    std::optional<DVec3> offset_m;
+};
+inline constexpr std::size_t kMaxRemoteModels = 32;
+
 // [dis]: other simulations' entities over DIS (D-066), received on a UDP
 // port of their own beside the host's CIGI.
 struct DisConfig {
@@ -158,6 +172,9 @@ struct DisConfig {
     // The most entities kept, at most 4096 (found by a linear search, cheap
     // at that size).
     std::uint32_t capacity = 1024;
+    // [[dis.model]] (D-068): which model each entity type is drawn with,
+    // the first that matches; an entity no entry matches isn't drawn.
+    std::vector<RemoteModelConfig> models;
 };
 
 // [particles] (D-039): a host's particle volumes, the puff stream, on a UDP

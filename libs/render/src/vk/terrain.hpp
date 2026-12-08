@@ -105,6 +105,7 @@ public:
     const TerrainStats& stats() const { return stats_; }
     // Render thread: where entities' models go (D-059). No allocation.
     void set_entity_poses(std::span<const EntityPose> poses, double frame_period_s);
+    void set_remote_entities(const RemoteFrame* frame, LocalTime at);
     // Why paged tiles couldn't be used, so far (any thread; allocates).
     std::vector<std::string> problems() const;
 

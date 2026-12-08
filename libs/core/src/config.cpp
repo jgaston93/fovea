@@ -318,12 +318,102 @@ std::optional<std::array<double, N>> number_fields(Parser& p, const toml::node& 
     return ok ? std::optional(values) : std::nullopt;
 }
 
+// A DIS entity type pattern (D-068): up to seven dotted fields, kind,
+// domain, country (16 bits), category, subcategory, specific, extra, each a
+// number or *; fields left off the end match anything. Packed as
+// dis::type_key packs them, with a mask of the fields given.
+bool parse_entity_type(const std::string& text, std::uint64_t& value, std::uint64_t& mask) {
+    static constexpr std::array<unsigned, 7> kShift{56, 48, 32, 24, 16, 8, 0};
+    static constexpr std::array<std::uint64_t, 7> kMax{255, 255, 65535, 255, 255, 255, 255};
+    value = 0;
+    mask = 0;
+    std::size_t field = 0;
+    std::size_t at = 0;
+    while (true) {
+        if (field == 7) {
+            return false;
+        }
+        const std::size_t dot = text.find('.', at);
+        const std::string part =
+            text.substr(at, dot == std::string::npos ? std::string::npos : dot - at);
+        if (part != "*") {
+            if (part.empty() || part.size() > 5 ||
+                part.find_first_not_of("0123456789") != std::string::npos) {
+                return false;
+            }
+            const std::uint64_t v = std::stoull(part);
+            if (v > kMax[field]) {
+                return false;
+            }
+            value |= v << kShift[field];
+            mask |= kMax[field] << kShift[field];
+        }
+        ++field;
+        if (dot == std::string::npos) {
+            return true;
+        }
+        at = dot + 1;
+    }
+}
+
 // [dis] (D-066).
 void parse_dis(Parser& p, const toml::table& t, DisConfig& out) {
     p.check_keys(t,
                  {"port", "exercise", "listen_address", "group", "timeout_s",
-                  "stationary_timeout_s", "capacity"},
+                  "stationary_timeout_s", "capacity", "model"},
                  "dis");
+    if (const auto* n = t.get("model")) {
+        const toml::array* a = n->as_array();
+        if (a == nullptr || !a->is_array_of_tables() || a->empty()) {
+            p.error(n->source(),
+                    "'dis.model' must be a list of tables: write each as [[dis.model]]");
+        } else if (a->size() > kMaxRemoteModels) {
+            p.error(n->source(),
+                    "at most " + std::to_string(kMaxRemoteModels) + " [[dis.model]] tables");
+        } else {
+            for (std::size_t i = 0; i < a->size(); ++i) {
+                const auto& m = *a->get(i)->as_table();
+                const std::string path = "dis.model[" + std::to_string(i) + "]";
+                p.check_keys(m, {"type", "file", "offset_m"}, path);
+                RemoteModelConfig rm;
+                if (const auto* tn = p.required(m, "type", path)) {
+                    if (auto v = p.string(*tn, path + ".type")) {
+                        if (!parse_entity_type(*v, rm.value, rm.mask)) {
+                            p.error(tn->source(),
+                                    "'" + path +
+                                        ".type' must be a DIS entity type: kind.domain.country."
+                                        "category.subcategory.specific.extra, each a number "
+                                        "(country to 65535, the rest to 255) or * for any, "
+                                        "trailing fields left out meaning any (got \"" +
+                                        *v + "\")");
+                        }
+                    }
+                }
+                if (const auto* fn = p.required(m, "file", path)) {
+                    if (auto v = p.string(*fn, path + ".file")) {
+                        std::string ext = v->size() < 4 ? "" : v->substr(v->size() - 4);
+                        for (char& ch : ext) {
+                            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        }
+                        if (ext != ".glb") {
+                            p.error(fn->source(), "'" + path + ".file' must name a .glb file");
+                        }
+                        std::u8string utf8;
+                        for (const char c : *v) {
+                            utf8.push_back(static_cast<char8_t>(c));
+                        }
+                        rm.file = std::filesystem::path(utf8);
+                    }
+                }
+                if (const auto* on = m.get("offset_m")) {
+                    if (auto v = number_fields<3>(p, *on, path + ".offset_m", {"x", "y", "z"})) {
+                        rm.offset_m = DVec3((*v)[0], (*v)[1], (*v)[2]);
+                    }
+                }
+                out.models.push_back(std::move(rm));
+            }
+        }
+    }
     if (const auto* n = p.required(t, "port", "dis")) {
         if (auto v = p.integer(*n, "dis.port", 1, 65535)) {
             out.port = static_cast<std::uint16_t>(*v);
@@ -989,6 +1079,11 @@ ConfigResult parse_display_config(std::string_view text, std::string_view source
     if (const auto* n = root.get("dis")) {
         if (const auto* t = p.table(*n, "dis")) {
             parse_dis(p, *t, config.dis.emplace());
+            if (!config.dis->models.empty() && !config.terrain) {
+                p.error(t->source(),
+                        "'dis.model' needs [terrain]: entity models are drawn with "
+                        "the database's models");
+            }
         }
     }
     if (const auto* n = root.get("reference_scene")) {
@@ -1152,6 +1247,13 @@ ConfigResult load_display_config(const std::filesystem::path& file) {
         for (EntityModelConfig& m : r.config->entity_models) {
             if (m.file.is_relative()) {
                 m.file = file.parent_path() / m.file;
+            }
+        }
+        if (r.config->dis) {
+            for (RemoteModelConfig& m : r.config->dis->models) {
+                if (m.file.is_relative()) {
+                    m.file = file.parent_path() / m.file;
+                }
             }
         }
     }

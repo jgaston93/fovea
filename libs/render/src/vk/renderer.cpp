@@ -2406,6 +2406,12 @@ void Renderer::set_visibility(double visibility_m) {
     }
 }
 
+void Renderer::set_remote_entities(const RemoteFrame* frame, LocalTime at) {
+    if (impl_->terrain) {
+        impl_->terrain->set_remote_entities(frame, at);
+    }
+}
+
 void Renderer::set_particles(const ParticleFrame* frame, LocalTime at) {
     impl_->particle_frame = frame;
     impl_->particle_time = at;

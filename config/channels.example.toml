@@ -162,6 +162,20 @@ frustum = { left = -30.0, right = 30.0, top = 17.0, bottom = -17.0 }
 # timeout_s = 12               # an entity not heard of for this long goes (the standard's default)
 # stationary_timeout_s = 144   # likewise for one whose dead reckoning is Static
 # capacity = 1024              # the most entities kept
+#
+# Which model each entity type is drawn with (D-068), the first that matches
+# (list specific types first); an entity none matches isn't drawn. A type is
+# DIS's kind.domain.country.category.subcategory.specific.extra, each a
+# number or *, fields left off the end matching anything (SISO-REF-010's
+# enumerations; reprinted with permission from SISO Inc.). The model's bounds'
+# centre goes at the entity's location (DIS's: the centre of its bounding
+# volume), or its origin offset_m from it (body axes). Needs [terrain].
+# [[dis.model]]
+# type = "1.2.225.21"          # US utility helicopters (platform, air, USA, category 21)
+# file = "models/helicopter.glb"
+# [[dis.model]]
+# type = "1.2"                 # any other aircraft
+# file = "models/aircraft.glb"
 
 # [particles]
 # port = 47102                 # required: where the puff stream arrives
