@@ -277,8 +277,33 @@ void print_particle_stats(const fovea::PuffAdapterStats& s) {
     }
 }
 
-// What the DIS link did, at exit (D-066).
-void print_dis_stats(const fovea::DisAdapterStats& s) {
+// Which [[dis.model]] draws an entity type (D-068: the first that matches),
+// or null: none does, so it isn't drawn.
+const fovea::RemoteModelConfig* model_for(const std::vector<fovea::RemoteModelConfig>& models,
+                                          std::uint64_t type) {
+    for (const fovea::RemoteModelConfig& m : models) {
+        if ((type & m.mask) == m.value) {
+            return &m;
+        }
+    }
+    return nullptr;
+}
+
+std::string drawn_with(const std::vector<fovea::RemoteModelConfig>& models, std::uint64_t type) {
+    const fovea::RemoteModelConfig* m = model_for(models, type);
+    if (m == nullptr) {
+        return "no [[dis.model]] matches: not drawn";
+    }
+    // UTF-8, never the code page's (path::string() can throw on Windows).
+    const std::u8string name = m->file.filename().u8string();
+    return "drawn with " + std::string(reinterpret_cast<const char*>(name.data()), name.size());
+}
+
+// What the DIS link did, at exit (D-066), and every entity type it saw
+// (D-069).
+void print_dis_stats(const fovea::DisAdapter& adapter,
+                     const std::vector<fovea::RemoteModelConfig>& models) {
+    const fovea::DisAdapterStats& s = adapter.stats();
     const auto n = [](const std::atomic<std::uint64_t>& v) {
         return static_cast<unsigned long long>(v.load(std::memory_order_relaxed));
     };
@@ -292,6 +317,23 @@ void print_dis_stats(const fovea::DisAdapterStats& s) {
         n(s.deactivated), n(s.timed_out), n(s.alive));
     if (n(s.table_full) > 0) {
         std::printf("DIS: %llu entities over the capacity (dropped)\n", n(s.table_full));
+    }
+    const auto types = adapter.types_seen();
+    if (!types.empty()) {
+        std::printf("DIS: %zu entity type(s) seen:\n", types.size());
+    }
+    for (const fovea::DisTypeSeen& t : types) {
+        std::printf("  %s: %llu entit%s (first %s), %s\n", fovea::dis::type_text(t.type).c_str(),
+                    static_cast<unsigned long long>(t.entities), t.entities == 1 ? "y" : "ies",
+                    fovea::dis::entity_text(t.first_entity).c_str(),
+                    drawn_with(models, t.type).c_str());
+    }
+    if (n(s.reports_failed) > 0) {
+        std::printf("DIS: %llu new-type report(s) failed\n", n(s.reports_failed));
+    }
+    if (n(s.types_unlisted) > 0) {
+        std::printf("DIS: %llu entities of types past the %zu listed\n", n(s.types_unlisted),
+                    fovea::DisAdapter::kMaxTypesSeen);
     }
 }
 
@@ -692,6 +734,9 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         puff_thread->start();
         loop_options.particles = particle_state.get();
     }
+    // The [[dis.model]] tables, for the DIS reports (D-069).
+    const std::vector<fovea::RemoteModelConfig> remote_model_list =
+        config.dis ? config.dis->models : std::vector<fovea::RemoteModelConfig>{};
     if (config.dis) {
         // D-066: other simulations' entities, received and kept here.
         const fovea::DisConfig& dc = *config.dis;
@@ -704,6 +749,14 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         dis_options.timeout = std::chrono::milliseconds(std::llround(dc.timeout_s * 1000.0));
         dis_options.stationary_timeout =
             std::chrono::milliseconds(std::llround(dc.stationary_timeout_s * 1000.0));
+        // D-069: each entity type as it's first seen, and what draws it.
+        dis_options.on_new_type = [models = dc.models](const fovea::DisTypeSeen& t) {
+            std::printf("DIS: a new entity type, %s (entity %s): %s\n",
+                        fovea::dis::type_text(t.type).c_str(),
+                        fovea::dis::entity_text(t.first_entity).c_str(),
+                        drawn_with(models, t.type).c_str());
+            (void)std::fflush(stdout);
+        };
         try {
             dis_adapter = std::make_unique<fovea::DisAdapter>(dis_options, *remote_state);
         } catch (const std::runtime_error& e) {
@@ -774,7 +827,7 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         } catch (...) {
             dis_error = std::current_exception();
         }
-        print_dis_stats(dis_adapter->stats());
+        print_dis_stats(*dis_adapter, remote_model_list);
     }
     if (host_thread) {
         std::exception_ptr host_error;
