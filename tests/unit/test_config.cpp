@@ -878,6 +878,18 @@ file = "us.glb"
         return parse(kMinimal + terrain + dis + "[[dis.model]]\ntype = \"" + type +
                      "\"\nfile = \"a.glb\"\n");
     };
+    // At most kMaxRemoteModels patterns (D-070: 64).
+    const auto patterns = [&](std::size_t n) {
+        std::string text = kMinimal + terrain + dis;
+        for (std::size_t i = 0; i < n; ++i) {
+            text +=
+                "[[dis.model]]\ntype = \"1." + std::to_string(i % 200) + "\"\nfile = \"a.glb\"\n";
+        }
+        return parse(text);
+    };
+    EXPECT_TRUE(patterns(kMaxRemoteModels).ok());
+    EXPECT_FALSE(patterns(kMaxRemoteModels + 1).ok());
+    EXPECT_EQ(kMaxRemoteModels, 64U);
     for (const char* t : {"1.2.70000", "256", "1.2.3.4.5.6.7.8", "1..2", "1.a", "", "1.-2"}) {
         EXPECT_FALSE(bad(t).ok()) << t;
     }

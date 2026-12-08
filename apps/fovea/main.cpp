@@ -414,7 +414,19 @@ bool load_terrain(fovea::Renderer& renderer, const fovea::DisplayConfig& config)
                 t.database.string().c_str(), load.tiles, static_cast<double>(load.bytes) / 1e9,
                 load.seconds);
     const std::size_t entity_models = config.entity_models.size();
-    const std::size_t remote_models = config.dis ? config.dis->models.size() : 0;
+    // Remote models load once a file (D-070): the distinct files.
+    std::size_t remote_models = 0;
+    if (config.dis) {
+        const auto& m = config.dis->models;
+        for (std::size_t i = 0; i < m.size(); ++i) {
+            bool first = true;
+            for (std::size_t j = 0; j < i; ++j) {
+                first = first && m[j].file != m[i].file;
+            }
+            remote_models += first ? 1U : 0U;
+        }
+    }
+    const std::size_t remote_patterns = config.dis ? config.dis->models.size() : 0;
     if (load.placements > 0) {
         std::printf("  %zu placements of %zu models, loaded as they're paged in\n", load.placements,
                     load.models - std::min(load.models, entity_models + remote_models));
@@ -423,7 +435,8 @@ bool load_terrain(fovea::Renderer& renderer, const fovea::DisplayConfig& config)
         std::printf("  %zu entity model(s), for observer views (D-059)\n", entity_models);
     }
     if (remote_models > 0 && load.models >= entity_models + remote_models) {
-        std::printf("  %zu DIS model(s), by entity type, for every view (D-068)\n", remote_models);
+        std::printf("  %zu DIS model(s) for %zu entity type pattern(s), for every view (D-068)\n",
+                    remote_models, remote_patterns);
     }
     if (load.lights > 0) {
         std::printf("  %zu airport lights\n", load.lights);

@@ -1012,9 +1012,22 @@ TEST(TerrainRender, RemoteEntitiesAreDrawnByTypeInEveryView) {
     broad.value = dis::type_key(1, 2, 225, 0, 0, 0, 0);
     broad.mask = 0xFFFFFFFF00000000ULL;
     broad.file = file;
-    options.remote_models = {exact, broad};
+    // A third pattern, another file (a ship's type, none sent): its own model.
+    const fs::path other = dir / "remote-other.glb";
+    {
+        const auto glb = box_glb(1.0F, 1.0F, 1.0F, {0.0F, 0.0F, 1.0F, 1.0F});
+        std::ofstream out(other, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(glb.data()),
+                  static_cast<std::streamsize>(glb.size()));
+    }
+    RemoteModelConfig ship;
+    ship.value = dis::type_key(1, 3, 0, 0, 0, 0, 0);
+    ship.mask = 0xFFFF000000000000ULL;
+    ship.file = other;
+    options.remote_models = {exact, broad, ship};
     const TerrainLoad load = r->load_terrain(open_db(dir), options);
     EXPECT_TRUE(load.problems.empty()) << load.problems[0];
+    EXPECT_EQ(load.models, 2U);  // one file for two patterns loaded once, the other's (D-070)
     SceneView v = view_at({lat0, lon0, 120.0}, 60.0, -90.0);
     v.shows_entity_models = false;  // an out-the-window view
     const DVec3 base = geodetic_to_ecef({lat0, lon0, 120.0});
@@ -1052,7 +1065,7 @@ TEST(TerrainRender, RemoteEntitiesAreDrawnByTypeInEveryView) {
     frame.entities[0] = entity(dis::type_key(1, 2, 225, 21, 2, 1, 0), 0.0);
     frame.entities[1] = entity(dis::type_key(1, 1, 225, 1, 1, 1, 0), 15.0);  // land: none
     frame.count = 2;
-    // The models loaded first: as the frame loop does every frame, the
+    // The model loaded first: as the frame loop does every frame, the
     // entities are placed afresh, a type whose model isn't in yet skipped.
     settle_models(*r, {v}, 2);
     {
