@@ -5,7 +5,8 @@
 // entity's latest state, and publishes them as RemoteFrames for the
 // renderer. It runs on its own thread (PollThread), apart from CIGI, as the
 // puff stream does (D-039): a network's traffic never delays the host's.
-// Nothing allocates after the constructor.
+// Nothing allocates after the constructor, but what on_new_type does (the
+// caller's, on the adapter's thread, at most kMaxTypesSeen times).
 
 #include <array>
 #include <atomic>
@@ -24,7 +25,8 @@
 namespace fovea {
 
 // An entity type the adapter has seen (D-069): the first entity stated
-// with it, and how many entities have been.
+// with it, and how many entities held have been (0: only entities over the
+// capacity, not held).
 struct DisTypeSeen {
     std::uint64_t type = 0;
     std::uint64_t first_entity = 0;
@@ -119,7 +121,7 @@ private:
     void apply_pdu(const dis::Header& h, std::span<const std::uint8_t> pdu, LocalTime t) noexcept;
     std::size_t find(std::uint64_t key) const noexcept;  // npos if absent
     void remove(std::size_t at) noexcept;
-    void saw(std::uint64_t type, std::uint64_t entity) noexcept;
+    void saw(std::uint64_t type, std::uint64_t entity, bool held) noexcept;
     static bool older(std::uint32_t timestamp, std::uint32_t held,
                       std::chrono::milliseconds window) noexcept;
 

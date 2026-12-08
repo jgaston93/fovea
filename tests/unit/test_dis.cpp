@@ -556,6 +556,62 @@ TEST(DisAdapter, ReportsEachEntityTypeOnce) {
     EXPECT_EQ(dis::entity_text(dis::entity_key(1, 65535, 42)), "1:65535:42");
 }
 
+// D-069's paths: a rejected state (stale, Deactivated) not counted; an
+// entity over the capacity listed by its type, not counted; one back after
+// its timeout counted again; the type "Other" (all zero) counted for a new
+// entity as any other.
+TEST(DisAdapter, CountsOnlyStatesItKeeps) {
+    std::vector<DisTypeSeen> reported;
+    DisAdapterOptions o = Fixture::make_options();
+    o.on_new_type = [&](const DisTypeSeen& t) { reported.push_back(t); };
+    RemoteEntityState state{2};
+    DisAdapter adapter(o, state);
+    const LocalTime t0 = LocalTime{} + std::chrono::hours(1);
+    Es a;
+    a.entity = 1;
+    a.timestamp = 0x00010001;
+    adapter.apply(entity_state(a), t0);  // a UH-60A, held
+    // A stale state of A, saying another type: refused, not counted.
+    Es stale = a;
+    stale.timestamp = 0x00000801;
+    stale.type = {1, 1, 0, 225, 1, 1, 3, 0};
+    adapter.apply(entity_state(stale), t0);
+    // A first state already Deactivated: not held, not counted.
+    Es gone = a;
+    gone.entity = 2;
+    gone.appearance = 1U << 23U;
+    gone.type = {1, 3, 0, 225, 1, 1, 1, 0};
+    adapter.apply(entity_state(gone), t0);
+    ASSERT_EQ(adapter.types_seen().size(), 1U);
+    EXPECT_EQ(adapter.types_seen()[0].entities, 1U);
+    // Type "Other" (all zero), a new entity: counted.
+    Es other = a;
+    other.entity = 3;
+    other.type = {0, 0, 0, 0, 0, 0, 0, 0};
+    adapter.apply(entity_state(other), t0);
+    ASSERT_EQ(adapter.types_seen().size(), 2U);
+    EXPECT_EQ(adapter.types_seen()[1].type, 0U);
+    EXPECT_EQ(adapter.types_seen()[1].entities, 1U);
+    // Over the capacity (2): its type listed and reported, 0 entities held;
+    // its next state not counted either.
+    Es over = a;
+    over.entity = 4;
+    over.type = {1, 1, 0, 225, 1, 1, 3, 0};
+    adapter.apply(entity_state(over), t0);
+    over.timestamp += 2;
+    adapter.apply(entity_state(over), t0);
+    ASSERT_EQ(adapter.types_seen().size(), 3U);
+    EXPECT_EQ(adapter.types_seen()[2].entities, 0U);
+    EXPECT_EQ(reported.size(), 3U);
+    EXPECT_EQ(adapter.stats().table_full.load(), 2U);
+    // A held entity back after its timeout: counted again.
+    const LocalTime later = t0 + o.timeout + std::chrono::seconds(1);
+    adapter.publish(later);
+    a.timestamp += 4;
+    adapter.apply(entity_state(a), later);
+    EXPECT_EQ(adapter.types_seen()[0].entities, 2U);
+}
+
 // Past kMaxTypesSeen types: the rest counted, not listed or reported; a
 // report that throws doesn't stop the link.
 TEST(DisAdapter, TypesPastTheListAreCounted) {

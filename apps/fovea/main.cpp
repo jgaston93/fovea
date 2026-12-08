@@ -278,7 +278,7 @@ void print_particle_stats(const fovea::PuffAdapterStats& s) {
 }
 
 // Which [[dis.model]] draws an entity type (D-068: the first that matches),
-// as its file's name, or null: none does, so it isn't drawn.
+// or null: none does, so it isn't drawn.
 const fovea::RemoteModelConfig* model_for(const std::vector<fovea::RemoteModelConfig>& models,
                                           std::uint64_t type) {
     for (const fovea::RemoteModelConfig& m : models) {
@@ -291,8 +291,12 @@ const fovea::RemoteModelConfig* model_for(const std::vector<fovea::RemoteModelCo
 
 std::string drawn_with(const std::vector<fovea::RemoteModelConfig>& models, std::uint64_t type) {
     const fovea::RemoteModelConfig* m = model_for(models, type);
-    return m != nullptr ? "drawn with " + m->file.filename().string()
-                        : "no [[dis.model]] matches: not drawn";
+    if (m == nullptr) {
+        return "no [[dis.model]] matches: not drawn";
+    }
+    // UTF-8, never the code page's (path::string() can throw on Windows).
+    const std::u8string name = m->file.filename().u8string();
+    return "drawn with " + std::string(name.begin(), name.end());
 }
 
 // What the DIS link did, at exit (D-066), and every entity type it saw
@@ -323,6 +327,9 @@ void print_dis_stats(const fovea::DisAdapter& adapter,
                     static_cast<unsigned long long>(t.entities), t.entities == 1 ? "y" : "ies",
                     fovea::dis::entity_text(t.first_entity).c_str(),
                     drawn_with(models, t.type).c_str());
+    }
+    if (n(s.reports_failed) > 0) {
+        std::printf("DIS: %llu new-type report(s) failed\n", n(s.reports_failed));
     }
     if (n(s.types_unlisted) > 0) {
         std::printf("DIS: %llu entities of types past the %zu listed\n", n(s.types_unlisted),
@@ -727,6 +734,9 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         puff_thread->start();
         loop_options.particles = particle_state.get();
     }
+    // The [[dis.model]] tables, for the DIS reports (D-069).
+    const std::vector<fovea::RemoteModelConfig> remote_model_list =
+        config.dis ? config.dis->models : std::vector<fovea::RemoteModelConfig>{};
     if (config.dis) {
         // D-066: other simulations' entities, received and kept here.
         const fovea::DisConfig& dc = *config.dis;
@@ -817,7 +827,7 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         } catch (...) {
             dis_error = std::current_exception();
         }
-        print_dis_stats(*dis_adapter, config.dis.value_or(fovea::DisConfig{}).models);
+        print_dis_stats(*dis_adapter, remote_model_list);
     }
     if (host_thread) {
         std::exception_ptr host_error;
