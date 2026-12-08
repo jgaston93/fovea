@@ -355,9 +355,8 @@ public:
     // Remote entities (D-068): each of the frame's drawn with the first of
     // load_terrain's remote models its type matches, in every view and its
     // shadows, carried on by its dead reckoning (D-067) to `at`, the time
-    // the frame is seen. The frame must stay valid until the next call (a
-    // RemoteEntityState's latest() does until its next latest()); null
-    // shows none. No allocation.
+    // the frame is seen. The frame is read during the call (its entities
+    // placed then); null shows none. No allocation.
     void set_remote_entities(const RemoteFrame* frame, LocalTime at);
 
     // The sky's tables and an output's light, as the last frame left them

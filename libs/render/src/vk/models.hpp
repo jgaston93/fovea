@@ -53,8 +53,8 @@ inline constexpr std::uint32_t kMaxModelDraws = 8192;  // primitives drawn per v
 // Every placement is tested against each view every frame: few enough
 // for that (a spatial structure comes with more).
 inline constexpr std::uint32_t kMaxPlacements = 4096;
-// Remote entities placed a frame (D-068): DIS's capacity at most.
-inline constexpr std::size_t kMaxRemotePlacements = 4096;
+// Remote entities placed a frame (D-068): every one a DIS adapter can keep.
+inline constexpr std::size_t kMaxRemotePlacements = kMaxRemoteEntities;
 
 // The models' shader modules.
 struct ModelShaders {

@@ -460,7 +460,8 @@ void parse_dis(Parser& p, const toml::table& t, DisConfig& out) {
         }
     }
     if (const auto* n = t.get("capacity")) {
-        if (auto v = p.integer(*n, "dis.capacity", 1, 4096)) {
+        if (auto v = p.integer(*n, "dis.capacity", 1,
+                               static_cast<std::int64_t>(kMaxRemoteEntities))) {
             out.capacity = static_cast<std::uint32_t>(*v);
         }
     }

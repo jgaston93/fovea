@@ -17,6 +17,7 @@
 #include "fovea/core/containers.hpp"
 #include "fovea/core/geodesy.hpp"
 #include "fovea/core/math.hpp"
+#include "fovea/core/remote_entities.hpp"
 #include "fovea/core/scene.hpp"
 
 namespace fovea {

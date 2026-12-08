@@ -51,6 +51,10 @@ struct RemoteEntity {
     LocalTime sample_t;            // when this state was taken (received)
 };
 
+// The most remote entities kept and drawn (D-066's capacity's limit, D-068's
+// placements a frame).
+inline constexpr std::size_t kMaxRemoteEntities = 4096;
+
 struct RemoteFrame {
     std::vector<RemoteEntity> entities;  // sized to the capacity at start; the first `count` live
     std::size_t count = 0;
