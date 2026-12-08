@@ -1,0 +1,105 @@
+#pragma once
+
+// The DIS adapter (D-066): receives other simulations' Entity State and
+// Entity State Update PDUs (IEEE 1278.1-2012) on a UDP port, keeps each
+// entity's latest state, and publishes them as RemoteFrames for the
+// renderer. It runs on its own thread (PollThread), apart from CIGI, as the
+// puff stream does (D-039): a network's traffic never delays the host's.
+// Nothing allocates after the constructor.
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "fovea/core/remote_entities.hpp"
+#include "fovea/core/time.hpp"
+#include "fovea/net/dis.hpp"
+#include "fovea/net/udp.hpp"
+
+namespace fovea {
+
+struct DisAdapterOptions {
+    std::uint16_t port = 0;     // 0: any free port (tests)
+    std::uint32_t address = 0;  // the local address to listen on; 0: every interface
+    // A multicast group to join (0: none): then `address` is the interface
+    // it's joined on, and the port is bound on every interface.
+    std::uint32_t group = 0;
+    std::uint8_t exercise = 1;  // the DIS exercise read; others' PDUs are counted, not read
+    // An entity not heard of for this long is removed (4.2.7.2, p. 37): its
+    // heartbeat times the timeout multiplier, Table 25's defaults (pp. 224-
+    // 228): 5 s × 2.4 for a moving entity, 1 min × 2.4 for one whose dead
+    // reckoning is Static.
+    std::chrono::milliseconds timeout{12000};
+    std::chrono::milliseconds stationary_timeout{144000};
+    std::chrono::milliseconds publish_period{16};  // at most this often (about 60 Hz)
+    int wait_ms = 5;                               // poll()'s wait for a datagram
+};
+
+// Counts, written by the adapter's thread; read them with relaxed loads (a
+// live display) or after the thread stops.
+struct DisAdapterStats {
+    std::atomic<std::uint64_t> datagrams{0};
+    std::atomic<std::uint64_t> pdus{0};
+    std::atomic<std::uint64_t> rejected{0};         // malformed: lengths that don't fit
+    std::atomic<std::uint64_t> other_exercise{0};   // PDUs of another exercise
+    std::atomic<std::uint64_t> other_version{0};    // not version 6 or 7
+    std::atomic<std::uint64_t> other_types{0};      // PDUs it doesn't read (Fire, Signal, ...)
+    std::atomic<std::uint64_t> entity_states{0};    // Entity State PDUs applied
+    std::atomic<std::uint64_t> updates{0};          // Entity State Update PDUs applied
+    std::atomic<std::uint64_t> unknown_updates{0};  // an update for an entity not yet stated
+    std::atomic<std::uint64_t> stale{0};            // older than the state held (out of order)
+    std::atomic<std::uint64_t> table_full{0};       // new entities over the capacity, dropped
+    std::atomic<std::uint64_t> deactivated{0};      // removed: their State said Deactivated
+    std::atomic<std::uint64_t> timed_out{0};        // removed: not heard of for their timeout
+    std::atomic<std::uint64_t> alive{0};            // entities in the last published frame
+    std::atomic<std::uint64_t> publishes{0};
+};
+
+class DisAdapter {
+public:
+    // Binds the socket (throws std::runtime_error if it can't); the state's
+    // capacity is the most entities kept.
+    DisAdapter(const DisAdapterOptions& options, RemoteEntityState& state);
+    DisAdapter(const DisAdapter&) = delete;
+    DisAdapter& operator=(const DisAdapter&) = delete;
+
+    // Waits for datagrams, applies them, and publishes when due. Always true
+    // (a PollThread runs it until stopped).
+    bool poll();
+    // One datagram (one or more PDUs end to end), as if received at `t`.
+    void apply(std::span<const std::uint8_t> datagram, LocalTime t) noexcept;
+    // Removes the entities timed out by `t` and publishes.
+    void publish(LocalTime t) noexcept;
+
+    std::uint16_t port() const { return socket_.local_port(); }
+    std::size_t receive_buffer_bytes() const { return socket_.receive_buffer_bytes(); }
+    const DisAdapterStats& stats() const { return stats_; }
+
+private:
+    struct Held {
+        RemoteEntity e;
+        std::uint32_t timestamp = 0;  // the state's PDU's, for judging what's more current
+        LocalTime heard;
+    };
+    void apply_pdu(const dis::Header& h, std::span<const std::uint8_t> pdu, LocalTime t) noexcept;
+    std::size_t find(std::uint64_t key) const noexcept;  // npos if absent
+    void remove(std::size_t at) noexcept;
+    static bool older(std::uint32_t timestamp, std::uint32_t held) noexcept;
+
+    static constexpr std::size_t npos = static_cast<std::size_t>(-1);
+    static constexpr int kMaxDatagramsPerPoll = 256;
+    DisAdapterOptions options_;
+    RemoteEntityState& state_;
+    UdpSocket socket_;
+    std::array<std::uint8_t, dis::kMaxPduSize> buffer_{};
+    std::vector<Held> held_;  // the first count_ are live; sized at construction
+    std::size_t count_ = 0;
+    LocalTime last_publish_;
+    DisAdapterStats stats_;
+};
+
+}  // namespace fovea

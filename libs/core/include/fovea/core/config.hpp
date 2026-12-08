@@ -143,6 +143,23 @@ struct HostConfig {
 
 // [particles] (D-039): a host's particle volumes, the puff stream, on a UDP
 // port of their own (docs/integration-guide.md, "Particle volumes").
+// Other simulations' entities over DIS (D-066), received on a UDP port of
+// their own beside the host's CIGI.
+struct DisConfig {
+    std::uint16_t port = 0;     // required
+    std::uint8_t exercise = 0;  // required, 1-255: the DIS exercise read
+    // As ParticlesConfig's: the local address (all interfaces when unset);
+    // a multicast group to join, listen_address then its interface.
+    std::optional<std::uint32_t> listen_address;
+    std::optional<std::uint32_t> group;
+    // An entity not heard of for this long is removed: IEEE 1278.1-2012's
+    // defaults (Table 25, pp. 224-228): a 5 s heartbeat × 2.4 for a moving
+    // entity, 1 min × 2.4 for a stationary one. An exercise agrees its own.
+    double timeout_s = 12.0;
+    double stationary_timeout_s = 144.0;
+    std::uint32_t capacity = 1024;  // the most entities kept
+};
+
 struct ParticlesConfig {
     std::uint16_t port = 0;  // required
     // The local address to listen on: all interfaces when unset.
@@ -253,6 +270,7 @@ struct DisplayConfig {
     std::optional<HostConfig> host;
     std::optional<TerrainConfig> terrain;
     std::optional<ParticlesConfig> particles;
+    std::optional<DisConfig> dis;
     std::vector<EntityModelConfig> entity_models;
 };
 

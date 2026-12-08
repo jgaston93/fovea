@@ -249,6 +249,15 @@ Its extinction coefficient at x from its centre is `extinction` / ((2π)^1.5 √
 - **Losses** are counted from gaps in `sequence` over each second, continuing from one second to the next; reordering isn't counted, nor a jump of more than 65 536 (a corrupt number: counting starts again from it).
 - **On exit,** Fovea prints the stream's counts: datagrams (rejected, skipped, lost), records taken, late and rejected, origins, sessions, and particles dropped for an unknown origin or a full table. A failure of the particle thread stops Fovea with an error.
 
+## Other simulations' entities (DIS)
+
+Beside its host's CIGI, Fovea can listen to a network of simulations speaking DIS (IEEE Std 1278.1-2012; D-066), as many image generators do: the host drives the ownship and the views over CIGI, the IG hears everyone else from DIS directly. Turn it on with a `[dis]` table (`config/channels.example.toml`): the UDP `port` and the `exercise` read are required; `listen_address` and `group` (a multicast group, `listen_address` its interface) as `[particles]`'s; `timeout_s` and `stationary_timeout_s` (12 s and 144 s, the standard's defaults, Table 25); `capacity`, the most entities kept (1,024).
+
+- **Read:** Entity State and Entity State Update PDUs of protocol version 7 (1278.1-2012) or 6 (1278.1A-1998) and the configured exercise, one or several to a datagram; every other PDU, version and exercise counted and skipped. An Entity State Update for an entity not yet stated is counted and skipped (its type comes with an Entity State).
+- **Kept:** each entity by its Entity ID (site, application, entity), where its latest state put it (its location ECEF, its orientation from psi, theta, phi about ECEF's axes), with its type, force, appearance and dead reckoning parameters. A PDU older than the one held (its timestamp behind, within half an hour) is discarded as out of order.
+- **Removed:** at once when its appearance says Deactivated (bit 23); after its timeout with no state (the stationary one when its dead reckoning is Static). Remove Entity PDUs are a request to the entity's owner, not a notice to receivers (5.6.5.3), so they're skipped.
+- **Not yet drawn:** this step keeps them; drawing them by type, carried on by their dead reckoning, comes next (D-066's later steps). Fovea counts what it received at exit.
+
 ## Not supported yet
 
 - **Entities:** drawing entities other than the eyepoint, attached entities and articulated parts (milestone 9, #20). Line of sight and other terrain queries over CIGI (milestone 9).

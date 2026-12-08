@@ -808,5 +808,43 @@ TEST(Config, ParticlesJoinAGroup) {
     EXPECT_FALSE(none.config->particles->group.has_value());
 }
 
+// [dis] (D-066): other simulations' entities over DIS.
+TEST(Config, Dis) {
+    EXPECT_FALSE(parse(kMinimal).config->dis.has_value());
+    const auto r = parse(kMinimal + "[dis]\nport = 3000\nexercise = 1\n");
+    ASSERT_TRUE(r.ok()) << r.errors[0].to_string();
+    const DisConfig& d = *r.config->dis;
+    EXPECT_EQ(d.port, 3000);
+    EXPECT_EQ(d.exercise, 1);
+    EXPECT_FALSE(d.group.has_value());
+    EXPECT_EQ(d.timeout_s, 12.0);  // IEEE 1278.1-2012 Table 25's defaults
+    EXPECT_EQ(d.stationary_timeout_s, 144.0);
+    EXPECT_EQ(d.capacity, 1024U);
+    const auto full = parse(kMinimal + R"([dis]
+port = 3001
+exercise = 7
+listen_address = "192.168.77.20"
+group = "239.1.2.3"
+timeout_s = 30
+stationary_timeout_s = 180
+capacity = 64
+)");
+    ASSERT_TRUE(full.ok()) << full.errors[0].to_string();
+    EXPECT_EQ(full.config->dis->exercise, 7);
+    EXPECT_EQ(*full.config->dis->group, 0xEF010203U);
+    EXPECT_EQ(full.config->dis->timeout_s, 30.0);
+    EXPECT_EQ(full.config->dis->capacity, 64U);
+    // [dis] on line 7, its keys from 8.
+    expect_one_error(parse(kMinimal + "[dis]\nexercise = 1\n"), 7, "port");
+    expect_one_error(parse(kMinimal + "[dis]\nport = 3000\n"), 7, "exercise");
+    expect_one_error(parse(kMinimal + "[dis]\nport = 3000\nexercise = 0\n"), 9, "exercise");
+    expect_one_error(parse(kMinimal + "[dis]\nport = 3000\nexercise = 1\ngroup = \"10.0.0.1\"\n"),
+                     10, "multicast");
+    expect_one_error(parse(kMinimal + "[dis]\nport = 3000\nexercise = 1\ntimeout_s = 0\n"), 10,
+                     "timeout_s");
+    expect_one_error(parse(kMinimal + "[dis]\nport = 3000\nexercise = 1\nheartbeat = 5\n"), 10,
+                     "heartbeat");
+}
+
 }  // namespace
 }  // namespace fovea

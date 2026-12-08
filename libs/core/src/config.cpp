@@ -318,6 +318,64 @@ std::optional<std::array<double, N>> number_fields(Parser& p, const toml::node& 
     return ok ? std::optional(values) : std::nullopt;
 }
 
+// [dis] (D-066).
+void parse_dis(Parser& p, const toml::table& t, DisConfig& out) {
+    p.check_keys(t,
+                 {"port", "exercise", "listen_address", "group", "timeout_s",
+                  "stationary_timeout_s", "capacity"},
+                 "dis");
+    if (const auto* n = p.required(t, "port", "dis")) {
+        if (auto v = p.integer(*n, "dis.port", 1, 65535)) {
+            out.port = static_cast<std::uint16_t>(*v);
+        }
+    }
+    if (const auto* n = p.required(t, "exercise", "dis")) {
+        if (auto v = p.integer(*n, "dis.exercise", 1, 255)) {
+            out.exercise = static_cast<std::uint8_t>(*v);
+        }
+    }
+    if (const auto* n = t.get("listen_address")) {
+        if (auto v = p.string(*n, "dis.listen_address")) {
+            out.listen_address = parse_ipv4(*v);
+            if (!out.listen_address) {
+                p.error(n->source(),
+                        "'dis.listen_address' must be an IPv4 address like "
+                        "127.0.0.1 (got \"" +
+                            *v + "\")");
+            }
+        }
+    }
+    if (const auto* n = t.get("group")) {
+        if (auto v = p.string(*n, "dis.group")) {
+            out.group = parse_ipv4(*v);
+            if (!out.group || (*out.group >> 28) != 0xE || (*out.group >> 8) == 0xE00000) {
+                out.group.reset();
+                p.error(n->source(),
+                        "'dis.group' must be a multicast IPv4 address, 224.0.1.0 "
+                        "to 239.255.255.255 (got \"" +
+                            *v + "\")");
+            }
+        }
+    }
+    if (const auto* n = t.get("timeout_s")) {
+        if (auto v = p.number(*n, "dis.timeout_s")) {
+            check_range(p, *n, "dis.timeout_s", *v, 0.1, 3600.0, false);
+            out.timeout_s = *v;
+        }
+    }
+    if (const auto* n = t.get("stationary_timeout_s")) {
+        if (auto v = p.number(*n, "dis.stationary_timeout_s")) {
+            check_range(p, *n, "dis.stationary_timeout_s", *v, 0.1, 3600.0, false);
+            out.stationary_timeout_s = *v;
+        }
+    }
+    if (const auto* n = t.get("capacity")) {
+        if (auto v = p.integer(*n, "dis.capacity", 1, 100000)) {
+            out.capacity = static_cast<std::uint32_t>(*v);
+        }
+    }
+}
+
 void parse_particles(Parser& p, const toml::table& t, ParticlesConfig& out) {
     p.check_keys(t,
                  {"port", "listen_address", "group", "capacity", "fade_s", "extinction_m2_per_kg",
@@ -906,7 +964,7 @@ ConfigResult parse_display_config(std::string_view text, std::string_view source
     DisplayConfig config;
     p.check_keys(root,
                  {"display", "channel", "reference_scene", "environment", "host", "terrain",
-                  "particles", "entity_model"},
+                  "particles", "dis", "entity_model"},
                  "");
     if (const auto* n = root.get("environment")) {
         if (const auto* t = p.table(*n, "environment")) {
@@ -926,6 +984,11 @@ ConfigResult parse_display_config(std::string_view text, std::string_view source
     if (const auto* n = root.get("particles")) {
         if (const auto* t = p.table(*n, "particles")) {
             parse_particles(p, *t, config.particles.emplace());
+        }
+    }
+    if (const auto* n = root.get("dis")) {
+        if (const auto* t = p.table(*n, "dis")) {
+            parse_dis(p, *t, config.dis.emplace());
         }
     }
     if (const auto* n = root.get("reference_scene")) {

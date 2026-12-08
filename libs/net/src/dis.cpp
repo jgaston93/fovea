@@ -1,0 +1,98 @@
+#include "fovea/net/dis.hpp"
+
+#include <bit>
+#include <cstring>
+#include <type_traits>
+
+namespace fovea::dis {
+namespace {
+
+// Big-endian fields (6.1, p. 219).
+template <typename T>
+T get(std::span<const std::uint8_t> in, std::size_t at) {
+    using U = std::conditional_t<
+        sizeof(T) == 8, std::uint64_t,
+        std::conditional_t<sizeof(T) == 4, std::uint32_t,
+                           std::conditional_t<sizeof(T) == 2, std::uint16_t, std::uint8_t>>>;
+    U v = 0;
+    for (std::size_t i = 0; i < sizeof(T); ++i) {
+        v = static_cast<U>((v << 8U) | in[at + i]);
+    }
+    return std::bit_cast<T>(v);
+}
+
+std::uint64_t read_type(std::span<const std::uint8_t> in, std::size_t at) {
+    return type_key(in[at], in[at + 1], get<std::uint16_t>(in, at + 2), in[at + 4], in[at + 5],
+                    in[at + 6], in[at + 7]);
+}
+
+std::array<float, 3> read_floats(std::span<const std::uint8_t> in, std::size_t at) {
+    return {get<float>(in, at), get<float>(in, at + 4), get<float>(in, at + 8)};
+}
+
+}  // namespace
+
+std::optional<Header> read_header(std::span<const std::uint8_t> in) {
+    if (in.size() < kHeaderSize) {
+        return std::nullopt;
+    }
+    // Table 98, p. 303: 0 Protocol Version | 1 Exercise Identifier | 2 PDU
+    // Type | 3 Protocol Family | 4-7 Timestamp | 8-9 Length | 10 PDU Status
+    // | 11 padding.
+    Header h;
+    h.version = in[0];
+    h.exercise = in[1];
+    h.type = in[2];
+    h.family = in[3];
+    h.timestamp = get<std::uint32_t>(in, 4);
+    h.length = get<std::uint16_t>(in, 8);
+    h.status = in[10];
+    return h;
+}
+
+std::optional<EntityState> read_entity_state(const Header& h, std::span<const std::uint8_t> in) {
+    if (h.type != kEntityStatePdu && h.type != kEntityStateUpdatePdu) {
+        return std::nullopt;
+    }
+    EntityState e;
+    e.update = h.type == kEntityStateUpdatePdu;
+    const std::size_t fixed = e.update ? kEntityStateUpdateSize : kEntityStateSize;
+    if (in.size() < fixed) {
+        return std::nullopt;
+    }
+    // Both: 12-17 Entity ID (site, application, entity), 19 Number of
+    // Variable Parameter Records (N); then N records of 16 octets.
+    e.key = entity_key(get<std::uint16_t>(in, 12), get<std::uint16_t>(in, 14),
+                       get<std::uint16_t>(in, 16));
+    const std::size_t records = in[19];
+    if (in.size() < fixed + records * kVariableParameterSize) {
+        return std::nullopt;
+    }
+    if (e.update) {
+        // Table 137, p. 345: 18 padding | 20-31 Linear Velocity | 32-55
+        // Location | 56-67 Orientation | 68-71 Appearance.
+        e.velocity = read_floats(in, 20);
+        e.location = {get<double>(in, 32), get<double>(in, 40), get<double>(in, 48)};
+        e.orientation = read_floats(in, 56);
+        e.appearance = get<std::uint32_t>(in, 68);
+        return e;
+    }
+    // Table 134, pp. 338-340: 18 Force ID | 20-27 Entity Type | 28-35
+    // Alternate Entity Type | 36-47 Linear Velocity | 48-71 Location | 72-83
+    // Orientation | 84-87 Appearance | 88 Dead Reckoning Algorithm | 89-103
+    // Other Parameters | 104-115 Linear Acceleration | 116-127 Angular
+    // Velocity | 128-139 Marking | 140-143 Capabilities.
+    e.force = in[18];
+    e.type = read_type(in, 20);
+    e.alternate_type = read_type(in, 28);
+    e.velocity = read_floats(in, 36);
+    e.location = {get<double>(in, 48), get<double>(in, 56), get<double>(in, 64)};
+    e.orientation = read_floats(in, 72);
+    e.appearance = get<std::uint32_t>(in, 84);
+    e.dead_reckoning = in[88];
+    e.acceleration = read_floats(in, 104);
+    e.angular_velocity = read_floats(in, 116);
+    return e;
+}
+
+}  // namespace fovea::dis

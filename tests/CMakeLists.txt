@@ -8,6 +8,7 @@ add_executable(fovea_unit_tests
     unit/test_attitude.cpp
     unit/test_cigi.cpp
     unit/test_cigi_adapter.cpp
+    unit/test_dis.cpp
     unit/test_cigi_test_host.cpp
     unit/test_particle_noise.cpp
     unit/test_particle_pack.cpp

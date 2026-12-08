@@ -1,0 +1,389 @@
+// DIS (D-066): the Entity State and Entity State Update PDUs as IEEE
+// 1278.1-2012 lays them out (Tables 98, 134 and 137), built byte by byte
+// here, each field a value of its own; and the adapter that keeps the
+// entities they describe.
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "fovea/core/remote_entities.hpp"
+#include "fovea/net/dis.hpp"
+#include "fovea/net/dis_adapter.hpp"
+
+namespace fovea {
+namespace {
+
+using Bytes = std::vector<std::uint8_t>;
+
+// Big-endian (6.1, p. 219).
+template <typename T>
+void put(Bytes& b, T v) {
+    using U = std::conditional_t<
+        sizeof(T) == 8, std::uint64_t,
+        std::conditional_t<sizeof(T) == 4, std::uint32_t,
+                           std::conditional_t<sizeof(T) == 2, std::uint16_t, std::uint8_t>>>;
+    const auto u = std::bit_cast<U>(v);
+    for (int i = static_cast<int>(sizeof(T)) - 1; i >= 0; --i) {
+        b.push_back(static_cast<std::uint8_t>(u >> (8 * i)));
+    }
+}
+
+struct Es {
+    std::uint8_t version = 7;
+    std::uint8_t exercise = 3;
+    std::uint32_t timestamp = 0x00001001;  // absolute, 2048 units past the hour
+    std::uint16_t site = 0x0102;
+    std::uint16_t application = 0x0304;
+    std::uint16_t entity = 0x0506;
+    std::uint8_t force = 1;
+    std::array<std::uint8_t, 8> type{1, 2, 0, 225, 21, 2, 1, 0};  // a UH-60A (SISO-REF-010)
+    std::array<std::uint8_t, 8> alternate{1, 2, 0, 225, 21, 2, 2, 0};
+    std::array<float, 3> velocity{10.0F, -2.0F, 0.5F};
+    std::array<double, 3> location{422000.5, -5361000.25, 3602000.125};
+    std::array<float, 3> orientation{0.5F, -0.25F, 0.125F};
+    std::uint32_t appearance = 0;
+    std::uint8_t dead_reckoning = 4;  // RVW
+    std::array<float, 3> acceleration{0.25F, 0.5F, -1.0F};
+    std::array<float, 3> angular_velocity{0.01F, -0.02F, 0.03F};
+    std::uint8_t records = 0;
+};
+
+// Table 134 (pp. 338-340), field by field.
+Bytes entity_state(const Es& s) {
+    Bytes b;
+    b.push_back(s.version);
+    b.push_back(s.exercise);
+    b.push_back(1);  // PDU Type: Entity State
+    b.push_back(1);  // Protocol Family: Entity Information/Interaction
+    put(b, s.timestamp);
+    put(b, static_cast<std::uint16_t>(144 + 16 * s.records));
+    b.push_back(0);  // PDU Status
+    b.push_back(0);  // padding
+    put(b, s.site);
+    put(b, s.application);
+    put(b, s.entity);
+    b.push_back(s.force);
+    b.push_back(s.records);
+    b.insert(b.end(), s.type.begin(), s.type.end());
+    b.insert(b.end(), s.alternate.begin(), s.alternate.end());
+    for (const float v : s.velocity) {
+        put(b, v);
+    }
+    for (const double v : s.location) {
+        put(b, v);
+    }
+    for (const float v : s.orientation) {
+        put(b, v);
+    }
+    put(b, s.appearance);
+    b.push_back(s.dead_reckoning);
+    b.insert(b.end(), 15, 0xAB);  // Other Parameters: not read
+    for (const float v : s.acceleration) {
+        put(b, v);
+    }
+    for (const float v : s.angular_velocity) {
+        put(b, v);
+    }
+    b.insert(b.end(), 12, 0x41);  // Marking
+    put(b, std::uint32_t{0});     // Capabilities
+    for (int r = 0; r < s.records; ++r) {
+        b.insert(b.end(), 16, 0);
+    }
+    EXPECT_EQ(b.size(), 144U + 16U * s.records);
+    return b;
+}
+
+// Table 137 (pp. 345-346), field by field.
+Bytes entity_state_update(const Es& s) {
+    Bytes b;
+    b.push_back(s.version);
+    b.push_back(s.exercise);
+    b.push_back(67);  // PDU Type: Entity State Update
+    b.push_back(1);
+    put(b, s.timestamp);
+    put(b, static_cast<std::uint16_t>(72 + 16 * s.records));
+    b.push_back(0);
+    b.push_back(0);
+    put(b, s.site);
+    put(b, s.application);
+    put(b, s.entity);
+    b.push_back(0);  // padding
+    b.push_back(s.records);
+    for (const float v : s.velocity) {
+        put(b, v);
+    }
+    for (const double v : s.location) {
+        put(b, v);
+    }
+    for (const float v : s.orientation) {
+        put(b, v);
+    }
+    put(b, s.appearance);
+    for (int r = 0; r < s.records; ++r) {
+        b.insert(b.end(), 16, 0);
+    }
+    EXPECT_EQ(b.size(), 72U + 16U * s.records);
+    return b;
+}
+
+TEST(Dis, EntityStateMatchesTable134) {
+    Es s;
+    s.records = 2;
+    const Bytes b = entity_state(s);
+    const auto h = dis::read_header(b);
+    ASSERT_TRUE(h.has_value());
+    EXPECT_EQ(h->version, 7);
+    EXPECT_EQ(h->exercise, 3);
+    EXPECT_EQ(h->type, dis::kEntityStatePdu);
+    EXPECT_EQ(h->family, 1);
+    EXPECT_EQ(h->timestamp, 0x00001001U);
+    EXPECT_EQ(h->length, 176);
+    const auto e = dis::read_entity_state(*h, b);
+    ASSERT_TRUE(e.has_value());
+    EXPECT_FALSE(e->update);
+    EXPECT_EQ(e->key, dis::entity_key(0x0102, 0x0304, 0x0506));
+    EXPECT_EQ(e->force, 1);
+    EXPECT_EQ(e->type, dis::type_key(1, 2, 225, 21, 2, 1, 0));
+    EXPECT_EQ(e->alternate_type, dis::type_key(1, 2, 225, 21, 2, 2, 0));
+    EXPECT_EQ(e->velocity, s.velocity);
+    EXPECT_EQ(e->location, s.location);
+    EXPECT_EQ(e->orientation, s.orientation);
+    EXPECT_EQ(e->appearance, 0U);
+    EXPECT_EQ(e->dead_reckoning, 4);
+    EXPECT_EQ(e->acceleration, s.acceleration);
+    EXPECT_EQ(e->angular_velocity, s.angular_velocity);
+    // Shorter than its records say: refused.
+    EXPECT_FALSE(dis::read_entity_state(*h, std::span(b).first(b.size() - 1)).has_value());
+    EXPECT_FALSE(dis::read_header(std::span(b).first(11)).has_value());
+}
+
+TEST(Dis, EntityStateUpdateMatchesTable137) {
+    Es s;
+    s.records = 1;
+    s.appearance = 1U << 21U;  // frozen
+    const Bytes b = entity_state_update(s);
+    const auto h = dis::read_header(b);
+    ASSERT_TRUE(h.has_value());
+    EXPECT_EQ(h->type, dis::kEntityStateUpdatePdu);
+    const auto e = dis::read_entity_state(*h, b);
+    ASSERT_TRUE(e.has_value());
+    EXPECT_TRUE(e->update);
+    EXPECT_EQ(e->key, dis::entity_key(0x0102, 0x0304, 0x0506));
+    EXPECT_EQ(e->velocity, s.velocity);
+    EXPECT_EQ(e->location, s.location);
+    EXPECT_EQ(e->orientation, s.orientation);
+    EXPECT_TRUE(dis::frozen(e->appearance));
+    EXPECT_FALSE(dis::deactivated(e->appearance));
+    EXPECT_FALSE(dis::read_entity_state(*h, std::span(b).first(b.size() - 1)).has_value());
+}
+
+// The adapter, fed datagrams directly (apply), its frames read back.
+struct Fixture {
+    RemoteEntityState state{4};
+    DisAdapter adapter;
+    LocalTime t0 = LocalTime{} + std::chrono::hours(1);
+
+    explicit Fixture(const DisAdapterOptions& o = make_options()) : adapter(o, state) {}
+    static DisAdapterOptions make_options() {
+        DisAdapterOptions o;
+        o.exercise = 3;
+        return o;
+    }
+    const RemoteFrame& frame(LocalTime t) {
+        adapter.publish(t);
+        return state.latest();
+    }
+};
+
+TEST(DisAdapter, KeepsAnEntityWhereItsStateSays) {
+    Fixture f;
+    Es s;
+    s.orientation = {static_cast<float>(std::numbers::pi / 2.0), 0.0F, 0.0F};  // psi 90 deg
+    f.adapter.apply(entity_state(s), f.t0);
+    const RemoteFrame& fr = f.frame(f.t0);
+    ASSERT_EQ(fr.count, 1U);
+    const RemoteEntity& e = fr.entities[0];
+    EXPECT_EQ(e.key, dis::entity_key(0x0102, 0x0304, 0x0506));
+    EXPECT_EQ(e.type, dis::type_key(1, 2, 225, 21, 2, 1, 0));
+    EXPECT_EQ(e.force, 1);
+    EXPECT_EQ(e.ecef, DVec3(s.location[0], s.location[1], s.location[2]));
+    EXPECT_EQ(e.dead_reckoning, 4);
+    EXPECT_EQ(e.velocity, Vec3(10.0F, -2.0F, 0.5F));
+    EXPECT_EQ(e.angular_velocity, Vec3(0.01F, -0.02F, 0.03F));
+    EXPECT_EQ(e.sample_t, f.t0);
+    // Psi 90 degrees about Z (1.6.3.2, p. 5): its x (forward) along ECEF's
+    // +Y, its y (right) along -X, its z (down) along +Z unchanged.
+    const DMat3 m = glm::mat3_cast(e.to_ecef);
+    EXPECT_LT(glm::length(m * DVec3(1, 0, 0) - DVec3(0, 1, 0)), 1e-7);
+    EXPECT_LT(glm::length(m * DVec3(0, 1, 0) - DVec3(-1, 0, 0)), 1e-7);
+    EXPECT_LT(glm::length(m * DVec3(0, 0, 1) - DVec3(0, 0, 1)), 1e-7);
+    EXPECT_EQ(f.adapter.stats().entity_states.load(), 1U);
+}
+
+TEST(DisAdapter, EulerAnglesTurnInTheStandardsOrder) {
+    // E.7.2.5 (p. 678): world to body is Rx(phi) Ry(theta) Rz(psi) (its
+    // matrix's first row cos(theta)cos(psi), cos(theta)sin(psi),
+    // -sin(theta)): body x in world axes is that row.
+    Fixture f;
+    Es s;
+    const double psi = 0.7;
+    const double theta = -0.3;
+    const double phi = 1.1;
+    s.orientation = {static_cast<float>(psi), static_cast<float>(theta), static_cast<float>(phi)};
+    f.adapter.apply(entity_state(s), f.t0);
+    const DMat3 m = glm::mat3_cast(f.frame(f.t0).entities[0].to_ecef);
+    const double p = static_cast<double>(static_cast<float>(psi));
+    const double th = static_cast<double>(static_cast<float>(theta));
+    const double ph = static_cast<double>(static_cast<float>(phi));
+    const DVec3 x(std::cos(th) * std::cos(p), std::cos(th) * std::sin(p), -std::sin(th));
+    const DVec3 y(std::sin(ph) * std::sin(th) * std::cos(p) - std::cos(ph) * std::sin(p),
+                  std::sin(ph) * std::sin(th) * std::sin(p) + std::cos(ph) * std::cos(p),
+                  std::sin(ph) * std::cos(th));
+    EXPECT_LT(glm::length(m * DVec3(1, 0, 0) - x), 1e-6);
+    EXPECT_LT(glm::length(m * DVec3(0, 1, 0) - y), 1e-6);
+}
+
+TEST(DisAdapter, UpdatesMoveItAndKeepWhatTheyDontCarry) {
+    Fixture f;
+    Es s;
+    Es moved = s;
+    moved.location = {1.0, 2.0, 3.0};
+    moved.timestamp = s.timestamp + 2;
+    // An update before any state: nothing to update (its type unknown).
+    f.adapter.apply(entity_state_update(moved), f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 0U);
+    EXPECT_EQ(f.adapter.stats().unknown_updates.load(), 1U);
+    f.adapter.apply(entity_state(s), f.t0);
+    f.adapter.apply(entity_state_update(moved), f.t0 + std::chrono::seconds(1));
+    const RemoteFrame& fr = f.frame(f.t0 + std::chrono::seconds(1));
+    ASSERT_EQ(fr.count, 1U);
+    EXPECT_EQ(fr.entities[0].ecef, DVec3(1.0, 2.0, 3.0));
+    EXPECT_EQ(fr.entities[0].type, dis::type_key(1, 2, 225, 21, 2, 1, 0));  // kept
+    EXPECT_EQ(fr.entities[0].dead_reckoning, 4);                            // kept
+    EXPECT_EQ(fr.entities[0].sample_t, f.t0 + std::chrono::seconds(1));
+}
+
+TEST(DisAdapter, OlderStatesAreDiscarded) {
+    Fixture f;
+    Es s;
+    s.timestamp = (1000U << 1U) | 1U;
+    f.adapter.apply(entity_state(s), f.t0);
+    Es old = s;
+    old.timestamp = (999U << 1U) | 1U;  // behind: out of order
+    old.location = {9.0, 9.0, 9.0};
+    f.adapter.apply(entity_state(old), f.t0);
+    EXPECT_EQ(f.frame(f.t0).entities[0].ecef.x, s.location[0]);
+    EXPECT_EQ(f.adapter.stats().stale.load(), 1U);
+    // Across the hour (another entity): just past it is newer than just
+    // before it.
+    Es late = s;
+    late.entity = 20;
+    late.timestamp = (0x7FFFFFF0U << 1U) | 1U;
+    f.adapter.apply(entity_state(late), f.t0);
+    Es wrapped = late;
+    wrapped.timestamp = (5U << 1U) | 1U;
+    wrapped.location = {7.0, 7.0, 7.0};
+    f.adapter.apply(entity_state(wrapped), f.t0);
+    const auto x_of = [&](std::uint16_t entity) {
+        const RemoteFrame& fr = f.frame(f.t0);
+        for (std::size_t i = 0; i < fr.count; ++i) {
+            if (fr.entities[i].key == dis::entity_key(0x0102, 0x0304, entity)) {
+                return fr.entities[i].ecef.x;
+            }
+        }
+        return -1.0;
+    };
+    EXPECT_EQ(x_of(20), 7.0);
+    // An equal stamp (a sender that doesn't stamp): taken.
+    Es same = wrapped;
+    same.location = {8.0, 8.0, 8.0};
+    f.adapter.apply(entity_state(same), f.t0);
+    EXPECT_EQ(x_of(20), 8.0);
+    EXPECT_EQ(f.adapter.stats().stale.load(), 1U);
+}
+
+TEST(DisAdapter, DeactivatedAndSilentEntitiesGo) {
+    Fixture f;
+    Es a;
+    Es b;
+    b.entity = 7;
+    b.dead_reckoning = 1;  // static: the stationary timeout
+    f.adapter.apply(entity_state(a), f.t0);
+    f.adapter.apply(entity_state(b), f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 2U);
+    // 12 s on: the moving one has timed out, the static one not.
+    EXPECT_EQ(f.frame(f.t0 + std::chrono::milliseconds(12001)).count, 1U);
+    EXPECT_EQ(f.adapter.stats().timed_out.load(), 1U);
+    EXPECT_EQ(f.frame(f.t0 + std::chrono::milliseconds(144001)).count, 0U);
+    // Deactivated (State, bit 23): removed at once.
+    f.adapter.apply(entity_state(a), f.t0);
+    Es gone = a;
+    gone.appearance = 1U << 23U;
+    gone.timestamp = a.timestamp + 2;
+    f.adapter.apply(entity_state(gone), f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 0U);
+    EXPECT_EQ(f.adapter.stats().deactivated.load(), 1U);
+}
+
+TEST(DisAdapter, FiltersAndBundles) {
+    Fixture f;
+    Es other;
+    other.exercise = 4;
+    f.adapter.apply(entity_state(other), f.t0);
+    Es old;
+    old.version = 5;
+    f.adapter.apply(entity_state(old), f.t0);
+    Es v6;
+    v6.version = 6;
+    v6.entity = 9;
+    // Two PDUs in one datagram (each its Length long), then a fire PDU type.
+    Bytes d = entity_state(Es{});
+    const Bytes second = entity_state(v6);
+    d.insert(d.end(), second.begin(), second.end());
+    Bytes fire = entity_state(Es{});
+    fire[2] = 2;
+    d.insert(d.end(), fire.begin(), fire.end());
+    f.adapter.apply(d, f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 2U);
+    EXPECT_EQ(f.adapter.stats().other_exercise.load(), 1U);
+    EXPECT_EQ(f.adapter.stats().other_version.load(), 1U);
+    EXPECT_EQ(f.adapter.stats().other_types.load(), 1U);
+    EXPECT_EQ(f.adapter.stats().pdus.load(), 5U);
+    // A length past the datagram's end: the rest refused.
+    Bytes bad = entity_state(Es{});
+    bad[9] = 0xFF;
+    f.adapter.apply(bad, f.t0);
+    EXPECT_EQ(f.adapter.stats().rejected.load(), 1U);
+}
+
+TEST(DisAdapter, AFullTableDropsNewEntities) {
+    Fixture f;  // capacity 4
+    for (std::uint16_t i = 0; i < 6; ++i) {
+        Es s;
+        s.entity = i;
+        f.adapter.apply(entity_state(s), f.t0);
+    }
+    EXPECT_EQ(f.frame(f.t0).count, 4U);
+    EXPECT_EQ(f.adapter.stats().table_full.load(), 2U);
+}
+
+TEST(DisAdapter, ReceivesOverUdp) {
+    Fixture f;
+    UdpSocket sender(0, kLoopback);
+    const Bytes d = entity_state(Es{});
+    ASSERT_TRUE(sender.send_to(d, {kLoopback, f.adapter.port()}));
+    for (int i = 0; i < 200 && f.adapter.stats().entity_states.load() == 0; ++i) {
+        (void)f.adapter.poll();
+    }
+    EXPECT_EQ(f.adapter.stats().entity_states.load(), 1U);
+    EXPECT_EQ(f.state.latest().count, 1U);
+}
+
+}  // namespace
+}  // namespace fovea
