@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -501,6 +502,85 @@ TEST(Dis, DeadReckoningAlgorithmsAsMotions) {
     for (const int alg : {0, 1, 10, 255}) {
         EXPECT_EQ(dis::motion_of(static_cast<std::uint8_t>(alg)).axes, A::held) << alg;
     }
+}
+
+// D-069: the entity types seen, each reported once as it's first seen,
+// with how many entities have been stated with it.
+TEST(DisAdapter, ReportsEachEntityTypeOnce) {
+    std::vector<DisTypeSeen> reported;
+    DisAdapterOptions o = Fixture::make_options();
+    o.on_new_type = [&](const DisTypeSeen& t) { reported.push_back(t); };
+    Fixture f(o);
+    Es a;  // a UH-60A, entity 1:1:1
+    a.site = 1;
+    a.application = 1;
+    a.entity = 1;
+    Es b = a;  // another UH-60A
+    b.entity = 2;
+    Es c = a;  // a tank (1.1.225.1.1.3.0)
+    c.entity = 3;
+    c.type = {1, 1, 0, 225, 1, 1, 3, 0};
+    f.adapter.apply(entity_state(a), f.t0);
+    f.adapter.apply(entity_state(b), f.t0);
+    f.adapter.apply(entity_state(c), f.t0);
+    // A's updates and states again: the same entity, not counted again.
+    a.timestamp += 2;
+    f.adapter.apply(entity_state_update(a), f.t0);
+    f.adapter.apply(entity_state(a), f.t0);
+    const std::uint64_t uh60 = dis::type_key(1, 2, 225, 21, 2, 1, 0);
+    const std::uint64_t tank = dis::type_key(1, 1, 225, 1, 1, 3, 0);
+    ASSERT_EQ(reported.size(), 2U);
+    EXPECT_EQ(reported[0].type, uh60);
+    EXPECT_EQ(reported[0].first_entity, dis::entity_key(1, 1, 1));
+    EXPECT_EQ(reported[1].type, tank);
+    EXPECT_EQ(reported[1].first_entity, dis::entity_key(1, 1, 3));
+    auto seen = f.adapter.types_seen();
+    ASSERT_EQ(seen.size(), 2U);
+    EXPECT_EQ(seen[0].entities, 2U);
+    EXPECT_EQ(seen[1].entities, 1U);
+    // A's type changed (a new state saying so): counted under its new one.
+    a.timestamp += 2;
+    a.type = {1, 1, 0, 225, 1, 1, 3, 0};
+    f.adapter.apply(entity_state(a), f.t0);
+    seen = f.adapter.types_seen();
+    EXPECT_EQ(seen[1].entities, 2U);
+    EXPECT_EQ(reported.size(), 2U);
+    // Another exercise's: not seen at all.
+    Es other = a;
+    other.exercise = 9;
+    other.entity = 4;
+    other.type = {1, 3, 0, 225, 1, 1, 1, 0};
+    f.adapter.apply(entity_state(other), f.t0);
+    EXPECT_EQ(f.adapter.types_seen().size(), 2U);
+    EXPECT_EQ(dis::type_text(uh60), "1.2.225.21.2.1.0");
+    EXPECT_EQ(dis::entity_text(dis::entity_key(1, 65535, 42)), "1:65535:42");
+}
+
+// Past kMaxTypesSeen types: the rest counted, not listed or reported; a
+// report that throws doesn't stop the link.
+TEST(DisAdapter, TypesPastTheListAreCounted) {
+    std::size_t reported = 0;
+    DisAdapterOptions o = Fixture::make_options();
+    o.on_new_type = [&](const DisTypeSeen&) {
+        ++reported;
+        throw std::runtime_error("a report failing");
+    };
+    RemoteEntityState state{DisAdapter::kMaxTypesSeen + 8};
+    DisAdapter adapter(o, state);
+    const LocalTime t0 = LocalTime{} + std::chrono::hours(1);
+    for (std::size_t i = 0; i < DisAdapter::kMaxTypesSeen + 3; ++i) {
+        Es e;
+        e.entity = static_cast<std::uint16_t>(i + 1);
+        e.type = {
+            1, 2, 0, 225, static_cast<std::uint8_t>(i & 0xFFU), static_cast<std::uint8_t>(i >> 8U),
+            0, 0};
+        adapter.apply(entity_state(e), t0);
+    }
+    EXPECT_EQ(adapter.types_seen().size(), DisAdapter::kMaxTypesSeen);
+    EXPECT_EQ(reported, DisAdapter::kMaxTypesSeen);
+    EXPECT_EQ(adapter.stats().types_unlisted.load(), 3U);
+    EXPECT_EQ(adapter.stats().reports_failed.load(), DisAdapter::kMaxTypesSeen);
+    EXPECT_EQ(adapter.stats().entity_states.load(), DisAdapter::kMaxTypesSeen + 3);
 }
 
 }  // namespace

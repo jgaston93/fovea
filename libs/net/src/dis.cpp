@@ -1,6 +1,8 @@
 #include "fovea/net/dis.hpp"
 
+#include <array>
 #include <bit>
+#include <cstdio>
 #include <cstring>
 #include <type_traits>
 
@@ -104,6 +106,25 @@ std::optional<EntityState> read_entity_state(const Header& h, std::span<const st
     e.acceleration = read_floats(in, 104);
     e.angular_velocity = read_floats(in, 116);
     return e;
+}
+
+std::string type_text(std::uint64_t type) {
+    std::array<char, 40> text{};
+    (void)std::snprintf(
+        text.data(), text.size(), "%u.%u.%u.%u.%u.%u.%u", static_cast<unsigned>(type >> 56U),
+        static_cast<unsigned>((type >> 48U) & 0xFFU),
+        static_cast<unsigned>((type >> 32U) & 0xFFFFU),
+        static_cast<unsigned>((type >> 24U) & 0xFFU), static_cast<unsigned>((type >> 16U) & 0xFFU),
+        static_cast<unsigned>((type >> 8U) & 0xFFU), static_cast<unsigned>(type & 0xFFU));
+    return text.data();
+}
+
+std::string entity_text(std::uint64_t key) {
+    std::array<char, 24> text{};
+    (void)std::snprintf(
+        text.data(), text.size(), "%u:%u:%u", static_cast<unsigned>((key >> 32U) & 0xFFFFU),
+        static_cast<unsigned>((key >> 16U) & 0xFFFFU), static_cast<unsigned>(key & 0xFFFFU));
+    return text.data();
 }
 
 }  // namespace fovea::dis

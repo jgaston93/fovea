@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 
 #include "fovea/core/remote_entities.hpp"
 
@@ -61,6 +62,12 @@ inline std::uint64_t type_key(std::uint8_t kind, std::uint8_t domain, std::uint1
            (std::uint64_t{country} << 32U) | (std::uint64_t{category} << 24U) |
            (std::uint64_t{subcategory} << 16U) | (std::uint64_t{specific} << 8U) | extra;
 }
+
+// A type key as DIS writes an Entity Type: kind.domain.country.category.
+// subcategory.specific.extra (for reports; allocates).
+std::string type_text(std::uint64_t type);
+// An entity key as site:application:entity (for reports; allocates).
+std::string entity_text(std::uint64_t key);
 
 // An Entity State PDU's (7.2.2, Table 134, pp. 338-340) or an Entity State
 // Update PDU's (7.2.5, Table 137, pp. 345-346) fields an image generator

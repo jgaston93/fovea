@@ -136,6 +136,7 @@ void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> p
         }
         return;
     }
+    const bool fresh = at == npos;
     if (at == npos) {
         if (s->update) {
             // Its type and dead reckoning come only with an Entity State.
@@ -153,6 +154,10 @@ void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> p
     Held& held = held_[at];
     RemoteEntity& e = held.e;
     if (!s->update) {
+        // A new entity, or one whose type has changed: counted by its type.
+        if (fresh || held.e.type != s->type) {
+            saw(s->type, s->key);
+        }
         e.type = s->type;
         e.force = s->force;
         e.motion = dis::motion_of(s->dead_reckoning);
@@ -186,6 +191,30 @@ std::size_t DisAdapter::find(std::uint64_t key) const noexcept {
         }
     }
     return npos;
+}
+
+// Counts an entity of `type`, a type first seen reported (D-069). Fixed
+// storage: a type past kMaxTypesSeen is counted, not listed.
+void DisAdapter::saw(std::uint64_t type, std::uint64_t entity) noexcept {
+    for (std::size_t i = 0; i < types_count_; ++i) {
+        if (types_[i].type == type) {
+            ++types_[i].entities;
+            return;
+        }
+    }
+    if (types_count_ == types_.size()) {
+        stats_.types_unlisted.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    types_[types_count_] = DisTypeSeen{type, entity, 1};
+    const DisTypeSeen& seen = types_[types_count_++];
+    if (options_.on_new_type) {
+        try {
+            options_.on_new_type(seen);
+        } catch (...) {  // a report, never the link's end: counted
+            stats_.reports_failed.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
 }
 
 void DisAdapter::remove(std::size_t at) noexcept {

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -21,6 +22,14 @@
 #include "fovea/net/udp.hpp"
 
 namespace fovea {
+
+// An entity type the adapter has seen (D-069): the first entity stated
+// with it, and how many entities have been.
+struct DisTypeSeen {
+    std::uint64_t type = 0;
+    std::uint64_t first_entity = 0;
+    std::uint64_t entities = 0;
+};
 
 struct DisAdapterOptions {
     std::uint16_t port = 0;     // 0: any free port (tests)
@@ -37,6 +46,10 @@ struct DisAdapterOptions {
     std::chrono::milliseconds stationary_timeout{144000};
     std::chrono::milliseconds publish_period{16};  // at most this often (about 60 Hz)
     int wait_ms = 5;                               // poll()'s wait for a datagram
+    // Called on the adapter's thread when an entity is stated with a type
+    // not seen before (at most DisAdapter::kMaxTypesSeen times): a report
+    // of what the network sends (D-069). Empty: none.
+    std::function<void(const DisTypeSeen&)> on_new_type;
 };
 
 // Counts, written by the adapter's thread; read them with relaxed loads (a
@@ -57,6 +70,8 @@ struct DisAdapterStats {
     std::atomic<std::uint64_t> deactivated_unknown{0};  // Deactivated, for an entity not held
     std::atomic<std::uint64_t> timed_out{0};            // removed: not heard of for their timeout
     std::atomic<std::uint64_t> alive{0};                // entities in the last published frame
+    std::atomic<std::uint64_t> types_unlisted{0};       // entities of types past kMaxTypesSeen
+    std::atomic<std::uint64_t> reports_failed{0};       // on_new_type calls that threw
     std::atomic<std::uint64_t> publishes{0};
 };
 
@@ -79,6 +94,11 @@ public:
     std::uint16_t port() const { return socket_.local_port(); }
     std::size_t receive_buffer_bytes() const { return socket_.receive_buffer_bytes(); }
     const DisAdapterStats& stats() const { return stats_; }
+    // The entity types seen (D-069), in the order first seen: read it once
+    // the adapter's thread has stopped (or from that thread).
+    std::span<const DisTypeSeen> types_seen() const { return {types_.data(), types_count_}; }
+
+    static constexpr std::size_t kMaxTypesSeen = 256;
 
 private:
     // An entity deactivated lately: a state older than its deactivation
@@ -99,6 +119,7 @@ private:
     void apply_pdu(const dis::Header& h, std::span<const std::uint8_t> pdu, LocalTime t) noexcept;
     std::size_t find(std::uint64_t key) const noexcept;  // npos if absent
     void remove(std::size_t at) noexcept;
+    void saw(std::uint64_t type, std::uint64_t entity) noexcept;
     static bool older(std::uint32_t timestamp, std::uint32_t held,
                       std::chrono::milliseconds window) noexcept;
 
@@ -112,6 +133,8 @@ private:
     std::array<Gone, kMaxGone> gone_{};
     std::size_t next_gone_ = 0;
     std::size_t count_ = 0;
+    std::array<DisTypeSeen, kMaxTypesSeen> types_{};
+    std::size_t types_count_ = 0;
     LocalTime last_publish_;
     DisAdapterStats stats_;
 };
