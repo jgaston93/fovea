@@ -214,7 +214,7 @@ TEST(DisAdapter, KeepsAnEntityWhereItsStateSays) {
     EXPECT_EQ(e.type, dis::type_key(1, 2, 225, 21, 2, 1, 0));
     EXPECT_EQ(e.force, 1);
     EXPECT_EQ(e.ecef, DVec3(s.location[0], s.location[1], s.location[2]));
-    EXPECT_EQ(e.dead_reckoning, 4);
+    EXPECT_EQ(e.motion, dis::motion_of(4));
     EXPECT_EQ(e.velocity, Vec3(10.0F, -2.0F, 0.5F));
     EXPECT_EQ(e.angular_velocity, Vec3(0.01F, -0.02F, 0.03F));
     EXPECT_EQ(e.sample_t, f.t0);
@@ -266,7 +266,7 @@ TEST(DisAdapter, UpdatesMoveItAndKeepWhatTheyDontCarry) {
     ASSERT_EQ(fr.count, 1U);
     EXPECT_EQ(fr.entities[0].ecef, DVec3(1.0, 2.0, 3.0));
     EXPECT_EQ(fr.entities[0].type, dis::type_key(1, 2, 225, 21, 2, 1, 0));  // kept
-    EXPECT_EQ(fr.entities[0].dead_reckoning, 4);                            // kept
+    EXPECT_EQ(fr.entities[0].motion, dis::motion_of(4));                    // kept
     EXPECT_EQ(fr.entities[0].sample_t, f.t0 + std::chrono::seconds(1));
 }
 
@@ -485,6 +485,22 @@ TEST(DisAdapter, LengthsAndFamiliesInABundle) {
     f.adapter.apply(family, f.t0);
     EXPECT_EQ(f.adapter.stats().other_types.load(), 1U);
     EXPECT_EQ(f.frame(f.t0).count, 1U);
+}
+
+// Annex E's algorithms (Table E.1, p. 675) as motions: world 2-5, body
+// 6-9; accelerating 4, 5, 8, 9; turning 3, 4, 7, 8; the rest held.
+TEST(Dis, DeadReckoningAlgorithmsAsMotions) {
+    using A = Motion::Axes;
+    const std::array<Motion, 8> want{Motion{A::world, false, false}, Motion{A::world, false, true},
+                                     Motion{A::world, true, true},   Motion{A::world, true, false},
+                                     Motion{A::body, false, false},  Motion{A::body, false, true},
+                                     Motion{A::body, true, true},    Motion{A::body, true, false}};
+    for (std::uint8_t alg = 2; alg <= 9; ++alg) {
+        EXPECT_EQ(dis::motion_of(alg), want[alg - 2U]) << unsigned{alg};
+    }
+    for (const int alg : {0, 1, 10, 255}) {
+        EXPECT_EQ(dis::motion_of(static_cast<std::uint8_t>(alg)).axes, A::held) << alg;
+    }
 }
 
 }  // namespace

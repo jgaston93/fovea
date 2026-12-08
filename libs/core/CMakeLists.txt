@@ -8,6 +8,7 @@ add_library(fovea_core STATIC
     src/celestial.cpp
     src/colour.cpp
     src/config.cpp
+    src/dead_reckoning.cpp
     src/file.cpp
     src/geodesy.cpp
     src/image_file.cpp

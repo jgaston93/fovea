@@ -32,6 +32,17 @@ std::array<float, 3> read_floats(std::span<const std::uint8_t> in, std::size_t a
 
 }  // namespace
 
+Motion motion_of(std::uint8_t algorithm) {
+    if (algorithm < 2 || algorithm > 9) {
+        return {};
+    }
+    Motion m;
+    m.axes = algorithm <= 5 ? Motion::Axes::world : Motion::Axes::body;
+    m.accelerating = algorithm == 4 || algorithm == 5 || algorithm == 8 || algorithm == 9;
+    m.turning = algorithm == 3 || algorithm == 4 || algorithm == 7 || algorithm == 8;
+    return m;
+}
+
 std::optional<Header> read_header(std::span<const std::uint8_t> in) {
     if (in.size() < kHeaderSize) {
         return std::nullopt;

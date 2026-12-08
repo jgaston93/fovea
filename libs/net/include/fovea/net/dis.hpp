@@ -12,6 +12,8 @@
 #include <optional>
 #include <span>
 
+#include "fovea/core/remote_entities.hpp"
+
 namespace fovea::dis {
 
 // Protocol Version (SISO-REF-010 UID 3): 7 is IEEE 1278.1-2012, 6 IEEE
@@ -86,6 +88,14 @@ inline bool deactivated(std::uint32_t appearance) {
 inline bool frozen(std::uint32_t appearance) {
     return ((appearance >> 21U) & 1U) != 0;
 }
+
+// The motion a Dead Reckoning Algorithm (UID 44) names (Annex E, Table
+// E.1, p. 675): 2 FPW, 3 RPW, 4 RVW, 5 FVW in world axes; 6 FPB, 7 RPB,
+// 8 RVB, 9 FVB in body axes; R the rotating ones, V the accelerating ones.
+// 1 Static, 0 Other and any other: held (a receiver isn't told what to do
+// with an algorithm the standard doesn't define, 5.3.2.3.2 g, pp. 52-53).
+inline constexpr std::uint8_t kStatic = 1;
+Motion motion_of(std::uint8_t algorithm);
 
 // An Entity State or Entity State Update PDU whose header is `h`, its
 // bytes `in` (the PDU's own, h.length of them). Nothing if it's another

@@ -77,8 +77,8 @@ bool DisAdapter::older(std::uint32_t timestamp, std::uint32_t held,
 }
 
 // Static (algorithm 1): the stationary timeout (4.2.7.2 d, p. 37).
-std::chrono::milliseconds DisAdapter::timeout_of(const RemoteEntity& e) const noexcept {
-    return e.dead_reckoning == 1 ? options_.stationary_timeout : options_.timeout;
+std::chrono::milliseconds DisAdapter::timeout_of(const Held& h) const noexcept {
+    return h.algorithm == dis::kStatic ? options_.stationary_timeout : options_.timeout;
 }
 
 void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> pdu,
@@ -120,14 +120,14 @@ void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> p
             }
         }
     }
-    if (at != npos && older(h.timestamp, held_[at].timestamp, timeout_of(held_[at].e))) {
+    if (at != npos && older(h.timestamp, held_[at].timestamp, timeout_of(held_[at]))) {
         stats_.stale.fetch_add(1, std::memory_order_relaxed);  // not more current (5.3.2.5, p. 54)
         return;
     }
     if (dis::deactivated(s->appearance)) {
         // It has left the exercise: removed (5.3.2.5, p. 54).
         if (at != npos) {
-            gone_[next_gone_] = Gone{s->key, h.timestamp, t + timeout_of(held_[at].e)};
+            gone_[next_gone_] = Gone{s->key, h.timestamp, t + timeout_of(held_[at])};
             next_gone_ = (next_gone_ + 1) % kMaxGone;
             remove(at);
             stats_.deactivated.fetch_add(1, std::memory_order_relaxed);
@@ -155,7 +155,8 @@ void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> p
     if (!s->update) {
         e.type = s->type;
         e.force = s->force;
-        e.dead_reckoning = s->dead_reckoning;
+        e.motion = dis::motion_of(s->dead_reckoning);
+        held.algorithm = s->dead_reckoning;
         e.acceleration = Vec3(s->acceleration[0], s->acceleration[1], s->acceleration[2]);
         e.angular_velocity =
             Vec3(s->angular_velocity[0], s->angular_velocity[1], s->angular_velocity[2]);
@@ -195,7 +196,7 @@ void DisAdapter::remove(std::size_t at) noexcept {
 void DisAdapter::publish(LocalTime t) noexcept {
     for (std::size_t i = count_; i-- > 0;) {
         const Held& h = held_[i];
-        if (t - h.heard > timeout_of(h.e)) {
+        if (t - h.heard > timeout_of(h)) {
             remove(i);
             stats_.timed_out.fetch_add(1, std::memory_order_relaxed);
         }
