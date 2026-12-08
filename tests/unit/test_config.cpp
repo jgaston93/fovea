@@ -844,6 +844,8 @@ capacity = 64
                      "timeout_s");
     expect_one_error(parse(kMinimal + "[dis]\nport = 3000\nexercise = 1\nheartbeat = 5\n"), 10,
                      "heartbeat");
+    expect_one_error(parse(kMinimal + "[dis]\nport = 3000\nexercise = 1\ncapacity = 5000\n"), 10,
+                     "capacity");
 }
 
 }  // namespace

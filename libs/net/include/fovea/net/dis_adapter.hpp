@@ -44,18 +44,19 @@ struct DisAdapterOptions {
 struct DisAdapterStats {
     std::atomic<std::uint64_t> datagrams{0};
     std::atomic<std::uint64_t> pdus{0};
-    std::atomic<std::uint64_t> rejected{0};         // malformed: lengths that don't fit
-    std::atomic<std::uint64_t> other_exercise{0};   // PDUs of another exercise
-    std::atomic<std::uint64_t> other_version{0};    // not version 6 or 7
-    std::atomic<std::uint64_t> other_types{0};      // PDUs it doesn't read (Fire, Signal, ...)
-    std::atomic<std::uint64_t> entity_states{0};    // Entity State PDUs applied
-    std::atomic<std::uint64_t> updates{0};          // Entity State Update PDUs applied
-    std::atomic<std::uint64_t> unknown_updates{0};  // an update for an entity not yet stated
-    std::atomic<std::uint64_t> stale{0};            // older than the state held (out of order)
-    std::atomic<std::uint64_t> table_full{0};       // new entities over the capacity, dropped
-    std::atomic<std::uint64_t> deactivated{0};      // removed: their State said Deactivated
-    std::atomic<std::uint64_t> timed_out{0};        // removed: not heard of for their timeout
-    std::atomic<std::uint64_t> alive{0};            // entities in the last published frame
+    std::atomic<std::uint64_t> rejected{0};  // malformed: lengths that don't fit, values not finite
+    std::atomic<std::uint64_t> other_exercise{0};       // PDUs of another exercise
+    std::atomic<std::uint64_t> other_version{0};        // not version 6 or 7
+    std::atomic<std::uint64_t> other_types{0};          // PDUs it doesn't read (Fire, Signal, ...)
+    std::atomic<std::uint64_t> entity_states{0};        // Entity State PDUs applied
+    std::atomic<std::uint64_t> updates{0};              // Entity State Update PDUs applied
+    std::atomic<std::uint64_t> unknown_updates{0};      // an update for an entity not yet stated
+    std::atomic<std::uint64_t> stale{0};                // older than the state held (out of order)
+    std::atomic<std::uint64_t> table_full{0};           // new entities over the capacity, dropped
+    std::atomic<std::uint64_t> deactivated{0};          // removed: their State said Deactivated
+    std::atomic<std::uint64_t> deactivated_unknown{0};  // Deactivated, for an entity not held
+    std::atomic<std::uint64_t> timed_out{0};            // removed: not heard of for their timeout
+    std::atomic<std::uint64_t> alive{0};                // entities in the last published frame
     std::atomic<std::uint64_t> publishes{0};
 };
 
@@ -80,6 +81,14 @@ public:
     const DisAdapterStats& stats() const { return stats_; }
 
 private:
+    // An entity deactivated lately: a state older than its deactivation
+    // (out of order) doesn't bring it back, for its timeout.
+    struct Gone {
+        std::uint64_t key = 0;
+        std::uint32_t timestamp = 0;
+        LocalTime until;
+    };
+    static constexpr std::size_t kMaxGone = 64;
     struct Held {
         RemoteEntity e;
         std::uint32_t timestamp = 0;  // the state's PDU's, for judging what's more current
@@ -88,7 +97,9 @@ private:
     void apply_pdu(const dis::Header& h, std::span<const std::uint8_t> pdu, LocalTime t) noexcept;
     std::size_t find(std::uint64_t key) const noexcept;  // npos if absent
     void remove(std::size_t at) noexcept;
-    static bool older(std::uint32_t timestamp, std::uint32_t held) noexcept;
+    static bool older(std::uint32_t timestamp, std::uint32_t held,
+                      std::chrono::milliseconds window) noexcept;
+    std::chrono::milliseconds timeout_of(const RemoteEntity& e) const noexcept;
 
     static constexpr std::size_t npos = static_cast<std::size_t>(-1);
     static constexpr int kMaxDatagramsPerPoll = 256;
@@ -97,6 +108,8 @@ private:
     UdpSocket socket_;
     std::array<std::uint8_t, dis::kMaxPduSize> buffer_{};
     std::vector<Held> held_;  // the first count_ are live; sized at construction
+    std::array<Gone, kMaxGone> gone_{};
+    std::size_t next_gone_ = 0;
     std::size_t count_ = 0;
     LocalTime last_publish_;
     DisAdapterStats stats_;

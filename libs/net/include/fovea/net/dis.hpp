@@ -78,7 +78,7 @@ struct EntityState {
     std::array<float, 3> angular_velocity{};  // rad/s, body axes
 };
 
-// Appearance bits (UID 31-35, by platform domain; the same across them):
+// Appearance bits (UID 31-43, by kind and domain; the same across them):
 // State (bit 23): 1 Deactivated (5.3.2.4 d, p. 54); Is Frozen (bit 21).
 inline bool deactivated(std::uint32_t appearance) {
     return ((appearance >> 23U) & 1U) != 0;

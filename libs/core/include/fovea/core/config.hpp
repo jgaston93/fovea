@@ -141,10 +141,8 @@ struct HostConfig {
     double geoid_height_m = 0.0;
 };
 
-// [particles] (D-039): a host's particle volumes, the puff stream, on a UDP
-// port of their own (docs/integration-guide.md, "Particle volumes").
-// Other simulations' entities over DIS (D-066), received on a UDP port of
-// their own beside the host's CIGI.
+// [dis]: other simulations' entities over DIS (D-066), received on a UDP
+// port of their own beside the host's CIGI.
 struct DisConfig {
     std::uint16_t port = 0;     // required
     std::uint8_t exercise = 0;  // required, 1-255: the DIS exercise read
@@ -157,9 +155,13 @@ struct DisConfig {
     // entity, 1 min × 2.4 for a stationary one. An exercise agrees its own.
     double timeout_s = 12.0;
     double stationary_timeout_s = 144.0;
-    std::uint32_t capacity = 1024;  // the most entities kept
+    // The most entities kept, at most 4096 (found by a linear search, cheap
+    // at that size).
+    std::uint32_t capacity = 1024;
 };
 
+// [particles] (D-039): a host's particle volumes, the puff stream, on a UDP
+// port of their own (docs/integration-guide.md, "Particle volumes").
 struct ParticlesConfig {
     std::uint16_t port = 0;  // required
     // The local address to listen on: all interfaces when unset.

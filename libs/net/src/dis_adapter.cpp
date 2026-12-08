@@ -1,5 +1,8 @@
 #include "fovea/net/dis_adapter.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include "fovea/core/attitude.hpp"
 
 namespace fovea {
@@ -56,15 +59,26 @@ void DisAdapter::apply(std::span<const std::uint8_t> d, LocalTime t) noexcept {
 }
 
 // A timestamp older than the one held (6.2.88, p. 323): the time past the
-// hour in its upper 31 bits; older if it is behind by under half an hour
-// (the hour wraps), and both are the same kind (absolute or relative). An
-// equal one isn't older: some senders don't stamp.
-bool DisAdapter::older(std::uint32_t timestamp, std::uint32_t held) noexcept {
+// hour in its upper 31 bits; older if both are of one kind (absolute or
+// relative) and it is behind by less than `window` (the entity's timeout):
+// a PDU delivered out of order. Further behind is a sender's clock gone
+// back (restarted, or another owner's relative clock), taken as current,
+// not held out for its timeout. An equal stamp isn't older: some senders
+// don't stamp.
+bool DisAdapter::older(std::uint32_t timestamp, std::uint32_t held,
+                       std::chrono::milliseconds window) noexcept {
     if ((timestamp & 1U) != (held & 1U)) {
         return false;
     }
+    // 2^31 units an hour; at most half an hour (the hour wraps).
+    const double units = std::chrono::duration<double>(window).count() * 2147483648.0 / 3600.0;
     const std::uint32_t behind = ((held >> 1U) - (timestamp >> 1U)) & 0x7FFFFFFFU;
-    return behind != 0 && behind < (1U << 30U);
+    return behind != 0 && static_cast<double>(behind) < std::min(units, 1073741824.0);
+}
+
+// Static (algorithm 1): the stationary timeout (4.2.7.2 d, p. 37).
+std::chrono::milliseconds DisAdapter::timeout_of(const RemoteEntity& e) const noexcept {
+    return e.dead_reckoning == 1 ? options_.stationary_timeout : options_.timeout;
 }
 
 void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> pdu,
@@ -77,25 +91,48 @@ void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> p
         stats_.other_version.fetch_add(1, std::memory_order_relaxed);
         return;
     }
+    if (h.family != dis::kEntityInformationFamily) {
+        stats_.other_types.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     if (h.exercise != options_.exercise) {
         stats_.other_exercise.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     const auto s = dis::read_entity_state(h, pdu);
-    if (!s) {
+    // From an open port: values that aren't finite are refused, not drawn.
+    const auto finite = [](const auto& v) {
+        return std::all_of(v.begin(), v.end(), [](auto x) { return std::isfinite(x); });
+    };
+    if (!s || !finite(s->location) || !finite(s->orientation) || !finite(s->velocity) ||
+        !finite(s->acceleration) || !finite(s->angular_velocity)) {
         stats_.rejected.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     std::size_t at = find(s->key);
-    if (at != npos && older(h.timestamp, held_[at].timestamp)) {
+    if (at == npos) {
+        // Deactivated lately: an older state, out of order, isn't it back.
+        for (const Gone& g : gone_) {
+            if (g.key == s->key && t < g.until &&
+                older(h.timestamp, g.timestamp, options_.stationary_timeout)) {
+                stats_.stale.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+        }
+    }
+    if (at != npos && older(h.timestamp, held_[at].timestamp, timeout_of(held_[at].e))) {
         stats_.stale.fetch_add(1, std::memory_order_relaxed);  // not more current (5.3.2.5, p. 54)
         return;
     }
     if (dis::deactivated(s->appearance)) {
         // It has left the exercise: removed (5.3.2.5, p. 54).
         if (at != npos) {
+            gone_[next_gone_] = Gone{s->key, h.timestamp, t + timeout_of(held_[at].e)};
+            next_gone_ = (next_gone_ + 1) % kMaxGone;
             remove(at);
             stats_.deactivated.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            stats_.deactivated_unknown.fetch_add(1, std::memory_order_relaxed);
         }
         return;
     }
@@ -158,10 +195,7 @@ void DisAdapter::remove(std::size_t at) noexcept {
 void DisAdapter::publish(LocalTime t) noexcept {
     for (std::size_t i = count_; i-- > 0;) {
         const Held& h = held_[i];
-        // Static (algorithm 1): the stationary timeout (4.2.7.2 d, p. 37).
-        const auto timeout =
-            h.e.dead_reckoning == 1 ? options_.stationary_timeout : options_.timeout;
-        if (t - h.heard > timeout) {
+        if (t - h.heard > timeout_of(h.e)) {
             remove(i);
             stats_.timed_out.fetch_add(1, std::memory_order_relaxed);
         }

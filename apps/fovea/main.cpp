@@ -726,7 +726,8 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         // Rendering runs on its own thread; wake for events, or at least
         // every 100 ms to check the time limit and the threads' health.
         if (loop->failed() || (host_thread && host_thread->failed()) ||
-            (query_thread && query_thread->failed()) || (puff_thread && puff_thread->failed())) {
+            (query_thread && query_thread->failed()) || (puff_thread && puff_thread->failed()) ||
+            (dis_thread && dis_thread->failed())) {
             break;  // stop() below rethrows what went wrong
         }
         int timeout_ms = 100;

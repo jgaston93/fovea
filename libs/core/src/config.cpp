@@ -370,7 +370,7 @@ void parse_dis(Parser& p, const toml::table& t, DisConfig& out) {
         }
     }
     if (const auto* n = t.get("capacity")) {
-        if (auto v = p.integer(*n, "dis.capacity", 1, 100000)) {
+        if (auto v = p.integer(*n, "dis.capacity", 1, 4096)) {
             out.capacity = static_cast<std::uint32_t>(*v);
         }
     }

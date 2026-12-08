@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -383,6 +384,107 @@ TEST(DisAdapter, ReceivesOverUdp) {
     }
     EXPECT_EQ(f.adapter.stats().entity_states.load(), 1U);
     EXPECT_EQ(f.state.latest().count, 1U);
+}
+
+// The review's cases: a clock gone back is taken, not held out; values
+// that aren't finite refused; a Deactivated update removes; a Deactivated
+// PDU for an unknown entity counted; a state older than a deactivation
+// doesn't bring the entity back; zero and short Lengths in a bundle; a
+// PDU of another family.
+TEST(DisAdapter, AClockGoneBackIsTakenNotHeldOut) {
+    Fixture f;
+    Es s;
+    s.timestamp = (20U * 60U * 596523U) << 1U;  // relative, 20 min past the hour
+    f.adapter.apply(entity_state(s), f.t0);
+    Es restarted = s;
+    restarted.timestamp = (60U * 596523U) << 1U;  // 1 min: 19 min back, past 12 s
+    restarted.location = {5.0, 5.0, 5.0};
+    f.adapter.apply(entity_state(restarted), f.t0 + std::chrono::seconds(1));
+    EXPECT_EQ(f.frame(f.t0 + std::chrono::seconds(1)).entities[0].ecef.x, 5.0);
+    Es just_behind = restarted;
+    just_behind.timestamp = restarted.timestamp - (596523U << 1U);  // 1 s back: out of order
+    just_behind.location = {6.0, 6.0, 6.0};
+    f.adapter.apply(entity_state(just_behind), f.t0 + std::chrono::seconds(1));
+    EXPECT_EQ(f.frame(f.t0 + std::chrono::seconds(1)).entities[0].ecef.x, 5.0);
+    EXPECT_EQ(f.adapter.stats().stale.load(), 1U);
+}
+
+TEST(DisAdapter, ValuesThatArentFiniteAreRefused) {
+    Fixture f;
+    for (int field = 0; field < 4; ++field) {
+        Es s;
+        s.entity = static_cast<std::uint16_t>(field);
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        if (field == 0) {
+            s.location[1] = std::numeric_limits<double>::infinity();
+        } else if (field == 1) {
+            s.orientation[0] = nan;
+        } else if (field == 2) {
+            s.velocity[2] = nan;
+        } else {
+            s.angular_velocity[0] = nan;
+        }
+        f.adapter.apply(entity_state(s), f.t0);
+    }
+    EXPECT_EQ(f.frame(f.t0).count, 0U);
+    EXPECT_EQ(f.adapter.stats().rejected.load(), 4U);
+}
+
+TEST(DisAdapter, DeactivationsAndWhatComesAfter) {
+    Fixture f;
+    Es s;
+    // Deactivated, for an entity never held: counted, nothing else.
+    Es unknown = s;
+    unknown.appearance = 1U << 23U;
+    f.adapter.apply(entity_state(unknown), f.t0);
+    EXPECT_EQ(f.adapter.stats().deactivated_unknown.load(), 1U);
+    // Held, then a Deactivated update: removed.
+    f.adapter.apply(entity_state(s), f.t0);
+    Es gone = s;
+    gone.appearance = 1U << 23U;
+    gone.timestamp = s.timestamp + 4;
+    f.adapter.apply(entity_state_update(gone), f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 0U);
+    EXPECT_EQ(f.adapter.stats().deactivated.load(), 1U);
+    // A state older than the deactivation, delivered late: not back.
+    Es late = s;
+    late.timestamp = s.timestamp + 2;
+    f.adapter.apply(entity_state(late), f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 0U);
+    EXPECT_EQ(f.adapter.stats().stale.load(), 1U);
+    // A newer one: it has come back into the exercise.
+    Es back = s;
+    back.timestamp = s.timestamp + 6;
+    f.adapter.apply(entity_state(back), f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 1U);
+}
+
+TEST(DisAdapter, LengthsAndFamiliesInABundle) {
+    Fixture f;
+    // A good PDU, then a Length of 0: the good one taken, the rest refused.
+    Bytes d = entity_state(Es{});
+    Bytes zero = entity_state(Es{});
+    zero[8] = 0;
+    zero[9] = 0;
+    d.insert(d.end(), zero.begin(), zero.end());
+    f.adapter.apply(d, f.t0);
+    EXPECT_EQ(f.frame(f.t0).count, 1U);
+    EXPECT_EQ(f.adapter.stats().rejected.load(), 1U);
+    // A Length under an Entity State's fixed part: the PDU refused.
+    Es other;
+    other.entity = 2;
+    Bytes short_one = entity_state(other);
+    short_one[8] = 0;
+    short_one[9] = 100;
+    short_one.resize(100);
+    f.adapter.apply(short_one, f.t0);
+    EXPECT_EQ(f.adapter.stats().rejected.load(), 2U);
+    // Another Protocol Family: skipped.
+    Bytes family = entity_state(other);
+    family[3] = 2;
+    f.adapter.apply(family, f.t0);
+    EXPECT_EQ(f.adapter.stats().other_types.load(), 1U);
+    EXPECT_EQ(f.frame(f.t0).count, 1U);
 }
 
 }  // namespace
