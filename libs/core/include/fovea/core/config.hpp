@@ -154,7 +154,7 @@ struct RemoteModelConfig {
     std::filesystem::path file;
     std::optional<DVec3> offset_m;
 };
-inline constexpr std::size_t kMaxRemoteModels = 32;
+inline constexpr std::size_t kMaxRemoteModels = 64;
 
 // [dis]: other simulations' entities over DIS (D-066), received on a UDP
 // port of their own beside the host's CIGI.

@@ -191,18 +191,29 @@ ModelGpu::ModelGpu(const GpuContext& gpu, std::filesystem::path database_dir,
             models_.back().part_ids.push_back(part.id);
         }
     }
-    // Remote entities' models by type (D-068), each its own entry.
+    // Remote entities' models by type (D-068): each file loaded once, however
+    // many patterns name it (D-070).
     if (remote_models.size() > kMaxRemoteModels) {
         fail("models: " + std::to_string(remote_models.size()) + " remote models, more than " +
              std::to_string(kMaxRemoteModels));
     }
+    const std::size_t first_remote = models_.size();
     for (std::size_t i = 0; i < remote_models.size(); ++i) {
         const RemoteModelConfig& rm = remote_models[i];
+        std::size_t model = models_.size();
+        for (std::size_t m = first_remote; m < models_.size(); ++m) {
+            if (models_[m].file == rm.file) {
+                model = m;
+                break;
+            }
+        }
+        if (model == models_.size()) {
+            models_.push_back({});
+            models_.back().name = "remote model " + std::to_string(i + 1);
+            models_.back().file = rm.file;
+        }
         remote_models_.push_back(
-            {static_cast<std::uint32_t>(models_.size()), rm.value, rm.mask, rm.offset_m});
-        models_.push_back({});
-        models_.back().name = "remote model " + std::to_string(i + 1);
-        models_.back().file = rm.file;
+            {static_cast<std::uint32_t>(model), rm.value, rm.mask, rm.offset_m});
     }
     remote_placed_.resize(remote_models.empty() ? 0 : kMaxRemotePlacements);
     placed_.reserve(placements.size());

@@ -212,7 +212,7 @@ struct TerrainOptions {
     // database's; at most kMaxEntityModels.
     std::vector<EntityModelConfig> entity_models;
     // Models for remote entities by type (D-068), likewise; at most
-    // kMaxRemoteModels.
+    // kMaxRemoteModels patterns, each file loaded once (D-070).
     std::vector<RemoteModelConfig> remote_models;
 };
 
