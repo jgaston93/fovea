@@ -21,6 +21,7 @@
 #include "fovea/core/frame_events.hpp"
 #include "fovea/core/log.hpp"
 #include "fovea/core/particles.hpp"
+#include "fovea/core/remote_entities.hpp"
 #include "fovea/core/scene.hpp"
 #include "fovea/core/time.hpp"
 #include "fovea/render/display_clock.hpp"
@@ -53,6 +54,10 @@ struct FrameLoopOptions {
     // published frame is drawn, moved to when the frame is seen. Must
     // outlive the loop.
     ParticleState* particles = nullptr;
+    // Other simulations' entities (D-066, D-068): each frame, the newest
+    // published, drawn by type where their dead reckoning has them when
+    // the frame is seen. Must outlive the loop.
+    RemoteEntityState* remote_entities = nullptr;
 };
 
 // Recent frame intervals for the overlay's graph.

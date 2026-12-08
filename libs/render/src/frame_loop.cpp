@@ -102,6 +102,9 @@ const FrameRecord& FrameLoop::step() {
     if (options_.particles != nullptr) {
         renderer_.set_particles(&options_.particles->latest(), shown);
     }
+    if (options_.remote_entities != nullptr) {
+        renderer_.set_remote_entities(&options_.remote_entities->latest(), shown);
+    }
 
     // The overlay shows the stats up to the previous frame.
     const OverlayContent* overlay = nullptr;

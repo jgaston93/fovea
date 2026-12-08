@@ -53,6 +53,8 @@ inline constexpr std::uint32_t kMaxModelDraws = 8192;  // primitives drawn per v
 // Every placement is tested against each view every frame: few enough
 // for that (a spatial structure comes with more).
 inline constexpr std::uint32_t kMaxPlacements = 4096;
+// Remote entities placed a frame (D-068): every one a DIS adapter can keep.
+inline constexpr std::size_t kMaxRemotePlacements = kMaxRemoteEntities;
 
 // The models' shader modules.
 struct ModelShaders {
@@ -67,7 +69,8 @@ public:
     // Throws std::runtime_error.
     ModelGpu(const GpuContext& gpu, std::filesystem::path database_dir,
              std::span<const Placement> placements,
-             std::span<const EntityModelConfig> entity_models, std::uint32_t slots,
+             std::span<const EntityModelConfig> entity_models,
+             std::span<const RemoteModelConfig> remote_models, std::uint32_t slots,
              std::uint32_t outputs, const ModelShaders& shaders, VkFormat colour, VkFormat depth);
     ~ModelGpu();  // the GPU must be idle, the paging thread stopped
     ModelGpu(const ModelGpu&) = delete;
@@ -94,6 +97,10 @@ public:
     // on (D-059), and the frame's period: a spinning part is blurred across
     // the turn it makes in it (D-065). No allocation.
     void set_entity_poses(std::span<const EntityPose> poses, double frame_period_s);
+    // Render thread: the remote entities (D-068), each matched to its type's
+    // model, carried on by its dead reckoning to `at` and placed for every
+    // view (and its shadows) from now on. No allocation.
+    void set_remote_entities(const RemoteFrame* frame, LocalTime at);
 
     // Draws one view's placements whose models have arrived, inside the
     // rendering pass, lit as the terrain is. No allocation. Returns the placements drawn, and
@@ -156,6 +163,12 @@ private:
         DMat3 rotation{1.0};               // its frame (glTF's) to ECEF
         const EntityPose* pose = nullptr;  // an entity's: its parts' angles
     };
+    struct RemoteModel {  // a type's model (D-068)
+        std::uint32_t model = 0;
+        std::uint64_t value = 0;
+        std::uint64_t mask = 0;
+        std::optional<DVec3> offset_m;  // its origin from the entity's, body axes; else centred
+    };
     struct Attached {  // an entity's model (D-059)
         std::uint32_t model = 0;
         EntityId entity = 0;
@@ -165,6 +178,9 @@ private:
     // The entities' models placed where their poses say, appended to
     // `out` (no allocation: `out` has room for kMaxEntityModels).
     std::size_t place_entities(std::span<Placed> out) const;
+    // The k-th placement drawn: the observer's entities' (`entities`), then
+    // the remote entities' (D-068), then the database's.
+    const Placed& nth_placed(std::size_t k, std::span<const Placed> entities) const;
     // One placement's draws into records[n], commands[n] on (n advanced),
     // relative to the eye at `offset`; its parts turned, hidden ones left
     // out. The caller has checked there's room for draw_count's draws.
@@ -189,6 +205,9 @@ private:
     std::vector<Entry> models_;
     std::vector<Placed> placed_;
     std::vector<Attached> attached_;
+    std::vector<RemoteModel> remote_models_;
+    std::vector<Placed> remote_placed_;  // sized at construction; the first remote_count_ live
+    std::size_t remote_count_ = 0;
     std::array<EntityPose, kMaxEntityModels> poses_{};
     std::size_t pose_count_ = 0;
     double frame_period_s_ = 1.0 / 60.0;  // a spinning part's blur spans it (D-065)

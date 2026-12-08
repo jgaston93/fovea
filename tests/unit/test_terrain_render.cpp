@@ -25,6 +25,7 @@
 
 #include "fovea/core/geodesy.hpp"
 #include "fovea/core/image_file.hpp"
+#include "fovea/net/dis.hpp"
 #include "fovea/render/renderer.hpp"
 #include "fovea/render/shadow_cascades.hpp"
 #include "fovea/terrain/database.hpp"
@@ -973,6 +974,110 @@ TEST(TerrainRender, ASpinningPartIsBlurredAcrossItsTurn) {
         EXPECT_EQ(image(1.5 * 60.0), still) << "msaa " << msaa;
         EXPECT_EQ(r->validation_messages(), 0U);
     }
+}
+
+// D-068: other simulations' entities drawn by type in every view. A red
+// box 2 m by 2 m by 6 m whose model origin is at its back end, 1.5 m to its
+// right (the box 1.5 m to the origin's left, glTF +X, and 0 to 6 m
+// forward). Two types: the UH-60A exactly, with offset_m 0 (the model's
+// origin at the entity), then any US aircraft, centred; the first that
+// matches is used. Seen straight down in an out-the-window view: a UH-60A
+// heading north drawn with its box 3 m north and 1.5 m west (its left) of
+// the entity, so a nose drawn south, a mirrored model or the second
+// pattern would each land elsewhere; a land vehicle (no pattern) not
+// drawn; moving north at 5 m/s (world axes) drawn 10 m on, 2 s after its
+// state; placing them allocates nothing.
+TEST(TerrainRender, RemoteEntitiesAreDrawnByTypeInEveryView) {
+    double lat0 = 0.0;
+    double lon0 = 0.0;
+    Spec s = flat_grey(&lat0, &lon0);
+    const fs::path dir = write_db("remote-entity", s);
+    const fs::path file = dir / "remote-box.glb";
+    {
+        const auto glb =
+            box_glb(1.0F, 2.0F, 3.0F, {1.0F, 0.0F, 0.0F, 1.0F}, R"("translation":[1.5,0,3],)");
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(glb.data()),
+                  static_cast<std::streamsize>(glb.size()));
+    }
+    constexpr std::uint32_t kSize = 256;
+    RENDERER_OR_SKIP(r, kSize, kSize);
+    TerrainOptions options;
+    RemoteModelConfig exact;
+    exact.value = dis::type_key(1, 2, 225, 21, 2, 1, 0);
+    exact.mask = ~std::uint64_t{0};
+    exact.file = file;
+    exact.offset_m = DVec3(0.0);
+    RemoteModelConfig broad;
+    broad.value = dis::type_key(1, 2, 225, 0, 0, 0, 0);
+    broad.mask = 0xFFFFFFFF00000000ULL;
+    broad.file = file;
+    options.remote_models = {exact, broad};
+    const TerrainLoad load = r->load_terrain(open_db(dir), options);
+    EXPECT_TRUE(load.problems.empty()) << load.problems[0];
+    SceneView v = view_at({lat0, lon0, 120.0}, 60.0, -90.0);
+    v.shows_entity_models = false;  // an out-the-window view
+    const DVec3 base = geodetic_to_ecef({lat0, lon0, 120.0});
+    const DMat3 ned = ned_to_ecef(lat0, lon0);
+    const LocalTime t0 = LocalTime{} + std::chrono::hours(10);
+    RemoteFrame frame;
+    frame.entities.resize(4);
+    const auto entity = [&](std::uint64_t type, double north) {
+        RemoteEntity e;
+        e.type = type;
+        // At 1 m up, its nose north, upright: its body axes NED's.
+        e.ecef = base + ned * DVec3(north, 0.0, -1.0);
+        e.to_ecef = glm::quat_cast(ned);
+        e.sample_t = t0;
+        return e;
+    };
+    const auto red_box = [&](const std::vector<std::uint8_t>& px) {
+        glm::dvec2 sum(0.0);
+        int n = 0;
+        for (int y = 0; y < static_cast<int>(kSize); ++y) {
+            for (int x = 0; x < static_cast<int>(kSize); ++x) {
+                if (is_red(px, kSize, x, y)) {
+                    sum += glm::dvec2(x + 0.5, y + 0.5);
+                    ++n;
+                }
+            }
+        }
+        return std::pair{n > 0 ? sum / static_cast<double>(n) : glm::dvec2(-1.0), n};
+    };
+    // The box's top's middle: 3 m north of the entity, 1.5 m west, 3 m up.
+    const auto top = [&](double north) {
+        return project(v, ecef_to_geodetic(base + ned * DVec3(north + 3.0, -1.5, -3.0)), kSize,
+                       kSize);
+    };
+    frame.entities[0] = entity(dis::type_key(1, 2, 225, 21, 2, 1, 0), 0.0);
+    frame.entities[1] = entity(dis::type_key(1, 1, 225, 1, 1, 1, 0), 15.0);  // land: none
+    frame.count = 2;
+    // The models loaded first: as the frame loop does every frame, the
+    // entities are placed afresh, a type whose model isn't in yet skipped.
+    settle_models(*r, {v}, 2);
+    {
+        const test::AllocationCounter counter;
+        r->set_remote_entities(&frame, t0);
+        EXPECT_EQ(counter.count(), 0U);
+    }
+    (void)settle(*r, {v});
+    auto [centre, n] = red_box(r->read_back_rgba(0));
+    ASSERT_GT(n, 0) << "no remote entity drawn";
+    EXPECT_LT(glm::length(centre - top(0.0)), 1.5);
+    // Moving north at 5 m/s in world axes (FPW), seen 2 s after its state.
+    frame.entities[0].motion = Motion{Motion::Axes::world, false, false};
+    frame.entities[0].velocity = Vec3(ned * DVec3(5.0, 0.0, 0.0));
+    frame.count = 1;
+    r->set_remote_entities(&frame, t0 + std::chrono::seconds(2));
+    (void)settle(*r, {v});
+    auto [moved, mn] = red_box(r->read_back_rgba(0));
+    ASSERT_GT(mn, 0);
+    EXPECT_LT(glm::length(moved - top(10.0)), 1.5);
+    // None: nothing drawn.
+    r->set_remote_entities(nullptr, t0);
+    (void)settle(*r, {v});
+    EXPECT_EQ(red_box(r->read_back_rgba(0)).second, 0);
+    EXPECT_EQ(r->validation_messages(), 0U);
 }
 
 // The image of a database seen from `v`, settled with its `placements`

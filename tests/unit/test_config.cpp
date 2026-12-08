@@ -848,5 +848,55 @@ capacity = 64
                      "capacity");
 }
 
+// [[dis.model]] (D-068): DIS entity type patterns and their models.
+TEST(Config, DisModels) {
+    const std::string terrain = "[terrain]\ndatabase = \"db\"\n";
+    const std::string dis = "[dis]\nport = 3000\nexercise = 1\n";
+    const auto r = parse(kMinimal + terrain + dis + R"([[dis.model]]
+type = "1.2.225.21.2.1.0"
+file = "uh60a.glb"
+offset_m = { x = 0.4, y = 0.0, z = 1.0 }
+[[dis.model]]
+type = "1.2.225.21"
+file = "helo.glb"
+[[dis.model]]
+type = "1.*.225"
+file = "us.glb"
+)");
+    ASSERT_TRUE(r.ok()) << r.errors[0].to_string();
+    const auto& m = r.config->dis->models;
+    ASSERT_EQ(m.size(), 3U);
+    EXPECT_EQ(m[0].value, 0x010200E115020100ULL);  // every field, as dis::type_key packs them
+    EXPECT_EQ(m[0].mask, 0xFFFFFFFFFFFFFFFFULL);
+    EXPECT_EQ(*m[0].offset_m, DVec3(0.4, 0.0, 1.0));
+    EXPECT_EQ(m[1].value, 0x010200E115000000ULL);  // the rest left out: any
+    EXPECT_EQ(m[1].mask, 0xFFFFFFFFFF000000ULL);
+    EXPECT_FALSE(m[1].offset_m.has_value());
+    EXPECT_EQ(m[2].value, 0x010000E100000000ULL);  // * in the middle
+    EXPECT_EQ(m[2].mask, 0xFF00FFFF00000000ULL);
+    const auto bad = [&](const std::string& type) {
+        return parse(kMinimal + terrain + dis + "[[dis.model]]\ntype = \"" + type +
+                     "\"\nfile = \"a.glb\"\n");
+    };
+    for (const char* t : {"1.2.70000", "256", "1.2.3.4.5.6.7.8", "1..2", "1.a", "", "1.-2"}) {
+        EXPECT_FALSE(bad(t).ok()) << t;
+    }
+    EXPECT_TRUE(bad("*").ok());
+    // Models need [terrain] (drawn with the database's).
+    EXPECT_FALSE(parse(kMinimal + dis + "[[dis.model]]\ntype = \"1\"\nfile = \"a.glb\"\n").ok());
+    EXPECT_FALSE(
+        parse(kMinimal + terrain + dis + "[[dis.model]]\ntype = \"1\"\nfile = \"a.obj\"\n").ok());
+    // Read from a file: relative to its directory.
+    const auto dir = std::filesystem::temp_directory_path() / "fovea-config-dis-model";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream out(dir / "c.toml");
+        out << kMinimal << terrain << dis << "[[dis.model]]\ntype = \"1\"\nfile = \"m/a.glb\"\n";
+    }
+    const auto f = load_display_config(dir / "c.toml");
+    ASSERT_TRUE(f.ok()) << f.errors[0].to_string();
+    EXPECT_EQ(f.config->dis->models[0].file, dir / "m/a.glb");
+}
+
 }  // namespace
 }  // namespace fovea

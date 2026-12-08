@@ -8,6 +8,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "fovea/core/dead_reckoning.hpp"
 #include "fovea/core/geodesy.hpp"
 #include "fovea/render/terrain_lod.hpp"
 #include "fovea/terrain/database.hpp"
@@ -153,7 +154,8 @@ void ModelGpu::destroy(Image& i) const {
 
 ModelGpu::ModelGpu(const GpuContext& gpu, std::filesystem::path database_dir,
                    std::span<const Placement> placements,
-                   std::span<const EntityModelConfig> entity_models, std::uint32_t slots,
+                   std::span<const EntityModelConfig> entity_models,
+                   std::span<const RemoteModelConfig> remote_models, std::uint32_t slots,
                    std::uint32_t outputs, const ModelShaders& shaders, VkFormat colour,
                    VkFormat depth)
     : gpu_(gpu), dir_(std::move(database_dir)), outputs_(std::max(outputs, 1U)) {
@@ -189,6 +191,20 @@ ModelGpu::ModelGpu(const GpuContext& gpu, std::filesystem::path database_dir,
             models_.back().part_ids.push_back(part.id);
         }
     }
+    // Remote entities' models by type (D-068), each its own entry.
+    if (remote_models.size() > kMaxRemoteModels) {
+        fail("models: " + std::to_string(remote_models.size()) + " remote models, more than " +
+             std::to_string(kMaxRemoteModels));
+    }
+    for (std::size_t i = 0; i < remote_models.size(); ++i) {
+        const RemoteModelConfig& rm = remote_models[i];
+        remote_models_.push_back(
+            {static_cast<std::uint32_t>(models_.size()), rm.value, rm.mask, rm.offset_m});
+        models_.push_back({});
+        models_.back().name = "remote model " + std::to_string(i + 1);
+        models_.back().file = rm.file;
+    }
+    remote_placed_.resize(remote_models.empty() ? 0 : kMaxRemotePlacements);
     placed_.reserve(placements.size());
     for (const Placement& p : placements) {
         placed_.push_back({index.at(p.model), geodetic_to_ecef({p.lat_deg, p.lon_deg, p.height_m}),
@@ -688,6 +704,48 @@ void ModelGpu::set_entity_poses(std::span<const EntityPose> poses, double frame_
     ++blur_seed_;  // a new dither each frame
 }
 
+const ModelGpu::Placed& ModelGpu::nth_placed(std::size_t k,
+                                             std::span<const Placed> entities) const {
+    if (k < entities.size()) {
+        return entities[k];
+    }
+    k -= entities.size();
+    if (k < remote_count_) {
+        return remote_placed_[k];
+    }
+    return placed_[k - remote_count_];
+}
+
+void ModelGpu::set_remote_entities(const RemoteFrame* frame, LocalTime at) {
+    remote_count_ = 0;
+    if (frame == nullptr || remote_models_.empty()) {
+        return;
+    }
+    for (std::size_t i = 0; i < frame->count && remote_count_ < remote_placed_.size(); ++i) {
+        const RemoteEntity& e = frame->entities[i];
+        const RemoteModel* m = nullptr;
+        for (const RemoteModel& candidate : remote_models_) {
+            if ((e.type & candidate.mask) == candidate.value) {
+                m = &candidate;
+                break;
+            }
+        }
+        if (m == nullptr || !models_[m->model].ready) {
+            continue;  // no model for its type (or not loaded yet): not drawn
+        }
+        // Where its dead reckoning has it when the frame is seen (D-067).
+        const DeadReckoned d =
+            dead_reckon(e, std::chrono::duration<double>(at - e.sample_t).count());
+        const DMat3 body = glm::mat3_cast(d.to_ecef);
+        const DMat3 rotation = body * kGltfToBody;
+        // Its origin the centre of its bounding volume (IEEE 1278.1-2012
+        // 1.6.3.2, p. 4): the model's bounds' centre there, unless offset.
+        const DVec3 origin = m->offset_m ? d.ecef + body * *m->offset_m
+                                         : d.ecef - rotation * models_[m->model].centre;
+        remote_placed_[remote_count_++] = {m->model, origin, rotation, nullptr};
+    }
+}
+
 const Articulation* ModelGpu::articulation_of(const Placed& p, std::uint8_t id) {
     if (p.pose != nullptr) {
         for (const Articulation& a : p.pose->parts) {
@@ -809,8 +867,9 @@ std::uint32_t ModelGpu::record(VkCommandBuffer cmd, std::uint32_t slot, std::uin
         view.shows_entity_models ? place_entities(entities) : std::size_t{0};
     // The entities first: past kMaxModelDraws, a database's placements are
     // dropped before the aircraft an observer's view is for.
-    for (std::size_t k = 0; k < attached + placed_.size(); ++k) {
-        const Placed& p = k < attached ? entities[k] : placed_[k - attached];
+    // Then the remote entities, in every view (D-068).
+    for (std::size_t k = 0; k < attached + remote_count_ + placed_.size(); ++k) {
+        const Placed& p = nth_placed(k, std::span(entities).first(attached));
         const Entry& e = models_[p.model];
         if (!e.ready) {
             continue;
@@ -876,8 +935,9 @@ void ModelGpu::record_shadow(VkCommandBuffer cmd, std::uint32_t slot, std::uint3
         view.shows_entity_models ? place_entities(entities) : std::size_t{0};
     // The entities first: past kMaxModelDraws, a database's placements are
     // dropped before the aircraft an observer's view is for.
-    for (std::size_t k = 0; k < attached + placed_.size(); ++k) {
-        const Placed& p = k < attached ? entities[k] : placed_[k - attached];
+    // Then the remote entities, in every view (D-068).
+    for (std::size_t k = 0; k < attached + remote_count_ + placed_.size(); ++k) {
+        const Placed& p = nth_placed(k, std::span(entities).first(attached));
         const Entry& e = models_[p.model];
         if (!e.ready) {
             continue;

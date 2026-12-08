@@ -17,6 +17,7 @@
 #include "fovea/core/math.hpp"
 #include "fovea/core/observer.hpp"
 #include "fovea/core/particles.hpp"
+#include "fovea/core/remote_entities.hpp"
 #include "fovea/core/scene.hpp"
 #include "fovea/platform/platform.hpp"
 #include "fovea/render/atmosphere.hpp"
@@ -210,6 +211,9 @@ struct TerrainOptions {
     // Models drawn at entities in observer views (D-059), loaded with the
     // database's; at most kMaxEntityModels.
     std::vector<EntityModelConfig> entity_models;
+    // Models for remote entities by type (D-068), likewise; at most
+    // kMaxRemoteModels.
+    std::vector<RemoteModelConfig> remote_models;
 };
 
 // What load_terrain did up front: the roots, and the placements they hold
@@ -348,6 +352,12 @@ public:
     // an entity not among them isn't drawn. No allocation.
     std::span<const EntityModelConfig> entity_models() const;
     void set_entity_poses(std::span<const EntityPose> poses);
+    // Remote entities (D-068): each of the frame's drawn with the first of
+    // load_terrain's remote models its type matches, in every view and its
+    // shadows, carried on by its dead reckoning (D-067) to `at`, the time
+    // the frame is seen. The frame is read during the call (its entities
+    // placed then); null shows none. No allocation.
+    void set_remote_entities(const RemoteFrame* frame, LocalTime at);
 
     // The sky's tables and an output's light, as the last frame left them
     // (milestone 6 step 2). For tests: waits for the GPU, and allocates.

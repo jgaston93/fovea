@@ -364,17 +364,24 @@ bool load_terrain(fovea::Renderer& renderer, const fovea::DisplayConfig& config)
     options.max_tiles = t.max_tiles;
     options.budget_bytes = static_cast<std::size_t>(t.budget_mb) << 20;
     options.entity_models = config.entity_models;
+    if (config.dis) {
+        options.remote_models = config.dis->models;
+    }
     const fovea::TerrainLoad load = renderer.load_terrain(std::move(db), options);
     std::printf("Terrain: %s, %zu root tiles (%.2f GB) in %.1f s; the rest paged\n",
                 t.database.string().c_str(), load.tiles, static_cast<double>(load.bytes) / 1e9,
                 load.seconds);
     const std::size_t entity_models = config.entity_models.size();
+    const std::size_t remote_models = config.dis ? config.dis->models.size() : 0;
     if (load.placements > 0) {
         std::printf("  %zu placements of %zu models, loaded as they're paged in\n", load.placements,
-                    load.models - std::min(load.models, entity_models));
+                    load.models - std::min(load.models, entity_models + remote_models));
     }
     if (entity_models > 0 && load.models >= entity_models) {
         std::printf("  %zu entity model(s), for observer views (D-059)\n", entity_models);
+    }
+    if (remote_models > 0 && load.models >= entity_models + remote_models) {
+        std::printf("  %zu DIS model(s), by entity type, for every view (D-068)\n", remote_models);
     }
     if (load.lights > 0) {
         std::printf("  %zu airport lights\n", load.lights);
@@ -715,6 +722,7 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         dis_thread =
             std::make_unique<fovea::PollThread>([a = dis_adapter.get()] { return a->poll(); });
         dis_thread->start();
+        loop_options.remote_entities = remote_state.get();
     }
     loop = std::make_unique<fovea::FrameLoop>(*r, *scene_state, views, loop_options, stats.get());
     loop->start();
