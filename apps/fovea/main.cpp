@@ -296,7 +296,7 @@ std::string drawn_with(const std::vector<fovea::RemoteModelConfig>& models, std:
     }
     // UTF-8, never the code page's (path::string() can throw on Windows).
     const std::u8string name = m->file.filename().u8string();
-    return "drawn with " + std::string(name.begin(), name.end());
+    return "drawn with " + std::string(reinterpret_cast<const char*>(name.data()), name.size());
 }
 
 // What the DIS link did, at exit (D-066), and every entity type it saw
