@@ -11,6 +11,7 @@
 // nudges, lock-free; the render thread advances the state once a frame. No
 // allocation on either side.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -73,7 +74,8 @@ struct ObserverWatching {
     std::uint64_t key = 0;
     std::uint64_t type = 0;
     std::array<char, 12> name{};
-    double distance_m = 0.0;  // from its own entity
+    double distance_m = 0.0;      // from its own entity, where both are this frame
+    bool distance_known = false;  // its own entity active
 };
 
 // The operator's input, across threads. Main thread: set_rates (held keys,

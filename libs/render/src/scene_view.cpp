@@ -206,6 +206,7 @@ std::size_t ride_entities(const ViewRig& rig, const SceneSnapshot& snapshot,
     // stepped to, from where its own entity is; one gone from the network
     // gives way to its own.
     const RemoteEntity* target = nullptr;
+    DeadReckoned target_now;
     if (rig.observer != nullptr) {
         ObserverControls& c = *rig.observer;
         const EntityState* own = nullptr;
@@ -217,8 +218,10 @@ std::size_t ride_entities(const ViewRig& rig, const SceneSnapshot& snapshot,
         const DVec3 from = own != nullptr && own->active
                                ? pose_at(*own, at, snapshot.smoothing_allowed).ecef
                                : DVec3(0.0);
-        const int steps = c.take_target_steps();
-        if (remote != nullptr && steps != 0 && own != nullptr && own->active) {
+        // Steps are taken only when they can be: without its own entity
+        // (none yet, or inactive) they wait for it.
+        if (remote != nullptr && own != nullptr && own->active) {
+            const int steps = c.take_target_steps();
             for (int s = 0; s < std::abs(steps); ++s) {
                 c.target = observer_next_target(*remote, from, c.target, steps > 0 ? 1 : -1);
             }
@@ -231,8 +234,17 @@ std::size_t ride_entities(const ViewRig& rig, const SceneSnapshot& snapshot,
         }
         c.watching = ObserverWatching{};
         if (target != nullptr) {
-            c.watching = {true, target->key, target->type, target->name,
-                          own != nullptr && own->active ? glm::length(target->ecef - from) : 0.0};
+            // Where its dead reckoning has it when the frame is seen (D-067),
+            // as it's drawn (D-068): the camera's and the label's.
+            target_now =
+                dead_reckon(*target, std::chrono::duration<double>(at - target->sample_t).count());
+            const bool known = own != nullptr && own->active;
+            c.watching = {true,
+                          target->key,
+                          target->type,
+                          target->name,
+                          known ? glm::length(target_now.ecef - from) : 0.0,
+                          known};
         }
     }
     for (std::size_t i = 0; i < n; ++i) {
@@ -245,11 +257,8 @@ std::size_t ride_entities(const ViewRig& rig, const SceneSnapshot& snapshot,
                 continue;  // keeps its last view
             }
             if (target != nullptr) {
-                // A remote entity, where its dead reckoning has it when the
-                // frame is seen (D-067), as it's drawn (D-068).
-                const DeadReckoned d = dead_reckon(
-                    *target, std::chrono::duration<double>(at - target->sample_t).count());
-                const ObserverEye cam = observer_eye(*observer, d.ecef, d.to_ecef);
+                const ObserverEye cam =
+                    observer_eye(*observer, target_now.ecef, target_now.to_ecef);
                 eye = {cam.ecef, cam.to_ecef * eye_to_body(view.pose)};
             } else {
                 const EntityState* e = find_entity(snapshot, view.pose.entity);

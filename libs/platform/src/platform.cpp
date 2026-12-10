@@ -40,7 +40,10 @@ EventSummary handle(const SDL_Event& e, EventSummary summary) {
                 summary.input.digit = 0;
             } else if (e.key.key == SDLK_HOME || e.key.key == SDLK_R) {
                 summary.input.home = true;
-            } else if (e.key.key == SDLK_TAB) {
+            } else if (e.key.key == SDLK_TAB && !e.key.repeat &&
+                       (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0) {
+                // One step a press (held, it doesn't race round); Ctrl, Alt
+                // or the system key with it are the system's, not ours.
                 summary.input.target += (e.key.mod & SDL_KMOD_SHIFT) != 0 ? -1 : 1;
             }
             break;

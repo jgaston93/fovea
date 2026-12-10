@@ -516,6 +516,7 @@ TEST(RideEntities, AnObserverWatchesARemoteEntityItStepsTo) {
     EXPECT_EQ(controls.watching.key, 9U);
     EXPECT_STREQ(controls.watching.name.data(), "UH60");
     EXPECT_NEAR(controls.watching.distance_m, glm::length(near.cur.ecef - own.cur.ecef), 1e-6);
+    EXPECT_TRUE(controls.watching.distance_known);
     // Tab again: the farther, 2 s after its state, carried 40 m north.
     controls.request_target(1);
     const LocalTime t2 = t0 + std::chrono::seconds(2);
@@ -523,6 +524,9 @@ TEST(RideEntities, AnObserverWatchesARemoteEntityItStepsTo) {
     EXPECT_EQ(*controls.target, 7U);
     expect_same(out[0], watching(far.cur.ecef + ned * DVec3(40.0, 0.0, 0.0), far.cur.orientation),
                 1e-4F);
+    // The distance where the farther is now (dead reckoned), not its state's.
+    EXPECT_NEAR(controls.watching.distance_m,
+                glm::length(far.cur.ecef + ned * DVec3(40.0, 0.0, 0.0) - own.cur.ecef), 1e-4);
     // Tab past the farthest: its own again.
     controls.request_target(1);
     (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
@@ -539,6 +543,28 @@ TEST(RideEntities, AnObserverWatchesARemoteEntityItStepsTo) {
     (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
     EXPECT_FALSE(controls.target.has_value());
     expect_same(out[0], watching(own.cur.ecef, own.cur.orientation), 1e-4F);
+    // Two steps in one frame: two along (from its own: the nearer, then the
+    // farther), both back on the network.
+    frame.entities[0] = remote(far, 7);
+    frame.entities[1] = remote(near, 9);
+    frame.count = 2;
+    controls.request_reset();
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    controls.request_target(1);
+    controls.request_target(1);
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    ASSERT_TRUE(controls.target.has_value());
+    EXPECT_EQ(*controls.target, 7U);
+    controls.request_reset();
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    // Its own entity inactive: a step waits for it, not lost.
+    snapshot->entities[0].active = false;
+    controls.request_target(1);
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    EXPECT_FALSE(controls.target.has_value());
+    snapshot->entities[0].active = true;
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    ASSERT_TRUE(controls.target.has_value());
     // A reset (Home) goes back to its own.
     controls.request_target(1);
     (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);

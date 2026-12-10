@@ -17,20 +17,28 @@ void observer_label(const ObserverWatching& w, const RemoteFrame* remote,
     if (w.remote) {
         const std::uint64_t k = w.key;
         const std::uint64_t t = w.type;
-        (void)std::snprintf(
-            out.data(), out.size(),
-            "Watching %s%s%u:%u:%u, %u.%u.%u.%u.%u.%u.%u, %.0f m   "
-            "(Tab next, Shift+Tab previous, Home own)",
-            w.name.data(), w.name[0] != 0 ? ", " : "", static_cast<unsigned>((k >> 32U) & 0xFFFFU),
-            static_cast<unsigned>((k >> 16U) & 0xFFFFU), static_cast<unsigned>(k & 0xFFFFU),
-            static_cast<unsigned>(t >> 56U), static_cast<unsigned>((t >> 48U) & 0xFFU),
-            static_cast<unsigned>((t >> 32U) & 0xFFFFU), static_cast<unsigned>((t >> 24U) & 0xFFU),
-            static_cast<unsigned>((t >> 16U) & 0xFFU), static_cast<unsigned>((t >> 8U) & 0xFFU),
-            static_cast<unsigned>(t & 0xFFU), w.distance_m);
+        std::array<char, 24> distance{};
+        if (w.distance_known) {
+            (void)std::snprintf(distance.data(), distance.size(), ", %.0f m", w.distance_m);
+        }
+        // Too long, its hint is cut short, as the result is checked for.
+        if (std::snprintf(
+                out.data(), out.size(),
+                "Watching %s%s%u:%u:%u, %u.%u.%u.%u.%u.%u.%u%s   "
+                "(Tab next, Shift+Tab previous, Home back)",
+                w.name.data(), w.name[0] != 0 ? ", " : "",
+                static_cast<unsigned>((k >> 32U) & 0xFFFFU),
+                static_cast<unsigned>((k >> 16U) & 0xFFFFU), static_cast<unsigned>(k & 0xFFFFU),
+                static_cast<unsigned>(t >> 56U), static_cast<unsigned>((t >> 48U) & 0xFFU),
+                static_cast<unsigned>((t >> 32U) & 0xFFFFU),
+                static_cast<unsigned>((t >> 24U) & 0xFFU),
+                static_cast<unsigned>((t >> 16U) & 0xFFU), static_cast<unsigned>((t >> 8U) & 0xFFU),
+                static_cast<unsigned>(t & 0xFFU), distance.data()) < 0) {
+            out[0] = 0;
+        }
     } else if (remote != nullptr && remote->count > 0) {
-        (void)std::snprintf(out.data(), out.size(),
-                            "Watching own aircraft   (Tab: %zu other entit%s)", remote->count,
-                            remote->count == 1 ? "y" : "ies");
+        (void)std::snprintf(out.data(), out.size(), "Watching own entity   (Tab: %zu other%s)",
+                            remote->count, remote->count == 1 ? "" : "s");
     } else {
         out[0] = 0;
     }

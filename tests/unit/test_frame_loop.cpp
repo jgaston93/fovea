@@ -15,6 +15,8 @@
 #include "fovea/core/attitude.hpp"
 #include "fovea/core/geodesy.hpp"
 #include "fovea/core/log.hpp"
+#include "fovea/core/observer.hpp"
+#include "fovea/core/remote_entities.hpp"
 #include "fovea/core/scene.hpp"
 #include "fovea/render/frame_loop.hpp"
 #include "fovea/render/renderer.hpp"
@@ -222,10 +224,113 @@ TEST(FrameLoop, TheObserversLabelDrawsAloneAtTheBottomLeft) {
     };
     EXPECT_TRUE(region_differs(h - 60, h));  // the label
     EXPECT_FALSE(region_differs(0, 60));     // no timing window
+    // An empty label: its window kept alive, nothing seen.
+    c.label[0] = 0;
+    for (int i = 0; i < 3; ++i) {
+        (void)r->draw_scene_frame(v, &c);
+    }
+    EXPECT_EQ(r->read_back_rgba(0), plain);
     EXPECT_EQ(r->validation_messages(), 0U);
 }
 
 // D-071: the label's line, for a remote entity and for its own.
+// D-071: the label wired through the frame loop: with observer_label on,
+// an observer watching its own entity with others on the network gets its
+// line at the bottom left; off, it doesn't.
+TEST(FrameLoop, TheObserversLabelIsDrawnThroughTheLoop) {
+    const auto bottom_left = [](bool label) {
+        std::vector<std::uint8_t> corner;
+        RendererOptions ro;
+        ro.validation = Validation::off;
+        std::unique_ptr<Renderer> r;
+        try {
+            r = Renderer::offscreen(std::vector<OffscreenOutput>(1, {320, 240}), ro);
+        } catch (const std::runtime_error&) {
+            return corner;
+        }
+        r->enable_overlay(0);
+        ChannelConfig ch;
+        ch.render_width = 320;
+        ch.render_height = 240;
+        ch.frustum = {-30.0, 30.0, 22.0, -22.0};
+        ViewDesc desc = view_from_channel(ch, DisplayConfig{}, 0);
+        desc.pose.kind = PoseSource::Kind::observer;
+        const std::vector<ViewDesc> descs = {desc};
+        ObserverControls controls(ObserverConfig{});
+        const ViewRig rig{descs, ReferenceScene{}, 0.0, &controls};
+        auto scene = std::make_unique<SceneState>();
+        {
+            SceneSnapshot& s = scene->edit();
+            EntityState e;
+            const Geodetic at{0.0, 0.0, 50.0};
+            e.cur.ecef = geodetic_to_ecef(at);
+            e.cur.orientation = body_to_ecef(at, Euler{});
+            (void)s.entities.push_back(e);
+            scene->publish();
+        }
+        RemoteEntityState remote(4);
+        remote.write_slot().entities[0].key = 7;
+        remote.write_slot().entities[0].ecef = geodetic_to_ecef({0.0, 0.001, 50.0});
+        remote.write_slot().count = 1;
+        remote.publish();
+        std::vector<SceneView> v(1, reference_scene_view(desc, ReferenceScene{}));
+        FrameLoopOptions options{1000.0};
+        options.rig = &rig;
+        options.remote_entities = &remote;
+        options.observer_label = label;
+        FrameLoop loop(*r, *scene, v, options);
+        for (int i = 0; i < 3; ++i) {
+            (void)loop.step();
+        }
+        const auto px = r->read_back_rgba(0);
+        for (std::size_t y = 200; y < 240; ++y) {
+            const std::size_t at = y * 320 * 4;
+            corner.insert(corner.end(), px.begin() + static_cast<std::ptrdiff_t>(at),
+                          px.begin() + static_cast<std::ptrdiff_t>(at + 160 * 4));
+        }
+        return corner;
+    };
+    const auto without = bottom_left(false);
+    if (without.empty()) {
+        GTEST_SKIP() << "no Vulkan";
+    }
+    EXPECT_NE(bottom_left(true), without);
+}
+
+// D-071: the label alone allocates nothing when it first appears (the first
+// entity arriving mid-run) or as its line changes length or hides: its
+// window made at its longest, and the buffers sized, when the overlay is
+// enabled; the window kept alive when empty.
+TEST(FrameLoop, SteadyFramesWithTheObserversLabelAllocateNothing) {
+    auto r = make_offscreen(1, false);
+    FOVEA_NEED_VULKAN(r);
+    r->enable_overlay(0);
+    const auto v = views(1);
+    OverlayContent c;
+    c.timing = false;
+    const auto line = [&](int i) {
+        c.label.fill(0);
+        const std::size_t n = 10 + (static_cast<std::size_t>(i) * 37U) % 117U;
+        std::fill_n(c.label.begin(), n, static_cast<char>('A' + i % 26));
+        if (i % 7 == 0) {
+            c.label[0] = 0;  // hidden
+        }
+    };
+    // Warm, as a run starts: nothing on the network yet, the label empty.
+    for (int i = 0; i < 10; ++i) {
+        (void)r->draw_scene_frame(v, &c);
+    }
+    // Then entities: the label shown, longer and shorter, hidden now and
+    // then. Its window was made, and its buffers sized, when the overlay
+    // was enabled.
+    const test::AllocationCounter counter;
+    for (int i = 0; i < 300; ++i) {
+        line(i);
+        (void)r->draw_scene_frame(v, &c);
+    }
+    EXPECT_EQ(counter.count(), 0U);
+}
+
 TEST(FrameLoop, TheObserversLabelSaysWhatItWatches) {
     ObserverWatching w;
     w.remote = true;
@@ -233,6 +338,7 @@ TEST(FrameLoop, TheObserversLabelSaysWhatItWatches) {
     w.type = 0x0102'00E1'1502'0100ULL;
     w.name = {'U', 'H', '6', '0'};
     w.distance_m = 339.6;
+    w.distance_known = true;
     RemoteFrame f;
     f.entities.resize(3);
     f.count = 3;
@@ -240,18 +346,30 @@ TEST(FrameLoop, TheObserversLabelSaysWhatItWatches) {
     observer_label(w, &f, out);
     EXPECT_STREQ(out.data(),
                  "Watching UH60, 1:1:42, 1.2.225.21.2.1.0, 340 m   "
-                 "(Tab next, Shift+Tab previous, Home own)");
+                 "(Tab next, Shift+Tab previous, Home back)");
     w.name = {};
+    w.distance_known = false;  // its own entity inactive: no distance
     observer_label(w, &f, out);
     EXPECT_STREQ(out.data(),
-                 "Watching 1:1:42, 1.2.225.21.2.1.0, 340 m   "
-                 "(Tab next, Shift+Tab previous, Home own)");
+                 "Watching 1:1:42, 1.2.225.21.2.1.0   "
+                 "(Tab next, Shift+Tab previous, Home back)");
+    // The longest: a full marking, the largest numbers, a far distance: the
+    // hint cut short, the line terminated.
+    w.name.fill('M');
+    w.name.back() = 0;
+    w.key = ~std::uint64_t{0} >> 16U;
+    w.type = ~std::uint64_t{0};
+    w.distance_m = 9.9e9;
+    w.distance_known = true;
+    observer_label(w, &f, out);
+    EXPECT_EQ(std::strlen(out.data()), out.size() - 1);
+    EXPECT_EQ(std::strncmp(out.data(), "Watching MMMMMMMMMMM, 65535:65535:65535", 39), 0);
     w.remote = false;
     observer_label(w, &f, out);
-    EXPECT_STREQ(out.data(), "Watching own aircraft   (Tab: 3 other entities)");
+    EXPECT_STREQ(out.data(), "Watching own entity   (Tab: 3 others)");
     f.count = 1;
     observer_label(w, &f, out);
-    EXPECT_STREQ(out.data(), "Watching own aircraft   (Tab: 1 other entity)");
+    EXPECT_STREQ(out.data(), "Watching own entity   (Tab: 1 other)");
     f.count = 0;
     observer_label(w, &f, out);
     EXPECT_STREQ(out.data(), "");  // nothing to step to: no label

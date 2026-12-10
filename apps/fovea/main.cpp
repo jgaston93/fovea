@@ -797,7 +797,8 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
         // D-071: the observer's label (what it watches), on its channel's
         // overlay: the debug overlay's own output if it's there, else one
         // of its own (an overlay is one output).
-        if (rig.observer != nullptr) {
+        // Headless, nobody steers it: no label in the dumped images.
+        if (rig.observer != nullptr && !options.headless) {
             std::uint32_t at = 0;
             while (at < config.channels.size() && !config.channels[at].observer) {
                 ++at;
