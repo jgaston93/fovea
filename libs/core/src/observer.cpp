@@ -103,12 +103,73 @@ void ObserverControls::request_reset() {
     reset_request_.store(true, std::memory_order_relaxed);
 }
 
+void ObserverControls::request_target(int step) {
+    target_steps_.fetch_add(step, std::memory_order_relaxed);
+}
+
+std::optional<std::uint64_t> observer_next_target(const RemoteFrame& frame, const DVec3& from,
+                                                  std::optional<std::uint64_t> current, int step) {
+    const std::size_t n = std::min(frame.count, frame.entities.size());
+    // The current one's place in the order: (distance, key); none is before
+    // the nearest (+1) and after the farthest (-1).
+    bool have = false;
+    double d0 = 0.0;
+    std::uint64_t k0 = 0;
+    if (current) {
+        for (std::size_t i = 0; i < n; ++i) {
+            if (frame.entities[i].key == *current) {
+                have = true;
+                d0 = glm::length(frame.entities[i].ecef - from);
+                k0 = *current;
+                break;
+            }
+        }
+    }
+    const auto before = [](double da, std::uint64_t ka, double db, std::uint64_t kb) {
+        return da < db || (da == db && ka < kb);
+    };
+    std::optional<std::uint64_t> best;
+    double bd = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const RemoteEntity& e = frame.entities[i];
+        const double d = glm::length(e.ecef - from);
+        if (!std::isfinite(d)) {
+            continue;
+        }
+        if (step > 0) {
+            // After the current one, the first in order.
+            if (have && !before(d0, k0, d, e.key)) {
+                continue;
+            }
+            if (!best || before(d, e.key, bd, *best)) {
+                best = e.key;
+                bd = d;
+            }
+        } else if (step < 0) {
+            // Before the current one, the last in order.
+            if (have && !before(d, e.key, d0, k0)) {
+                continue;
+            }
+            if (!best || before(bd, *best, d, e.key)) {
+                best = e.key;
+                bd = d;
+            }
+        }
+    }
+    if (step == 0) {
+        return have ? current : std::nullopt;
+    }
+    return best;
+}
+
 const ObserverState& ObserverControls::advance(double dt_s) {
     // A reset takes all: the config's start, whatever else came with it.
     const bool reset = reset_request_.exchange(false, std::memory_order_relaxed);
     const int mode = mode_request_.exchange(-1, std::memory_order_relaxed);
     if (reset) {
         state_ = observer_start(start_);
+        target.reset();
+        target_steps_.store(0, std::memory_order_relaxed);
         set_rates({});
         nudge_azimuth_.store(0.0, std::memory_order_relaxed);
         nudge_elevation_.store(0.0, std::memory_order_relaxed);

@@ -20,7 +20,7 @@ Fovea is in active development. The first database covers Huntsville Internation
 - **Weather:** visibility and ground fog.
 - **Infrared views:** a channel in `mode = "infrared"` shows a thermal camera's picture in grey, white or black hot: surfaces' temperatures from a surface energy balance with published properties, checked against measured days (D-062), with the sensor's blur, noise and automatic gain (D-061; `docs/milestone-sensors.md`).
 - **Host control:** a host drives the eyepoint, time and weather over CIGI, and asks for terrain heights (HAT/HOT).
-- **Other simulations' entities over DIS** (IEEE 1278.1-2012): Entity State PDUs received beside the host's CIGI, each entity dead reckoned by the standard's algorithms and drawn by its type, with a model the config names, in every view; the types a network sends reported, with what draws each (D-066 to D-069).
+- **Other simulations' entities over DIS** (IEEE 1278.1-2012): Entity State PDUs received beside the host's CIGI, each entity dead reckoned by the standard's algorithms and drawn by its type, with a model the config names, in every view; the types a network sends reported, with what draws each; an observer view steps from its own aircraft to any of them with Tab (D-066 to D-071).
 - **Particle volumes:** a simulation's dust, smoke or spray, received over UDP as a stream of anisotropic Gaussian clusters, or puffs (D-039, D-053) and drawn in every view as lit, soft volumes that meet the ground without a seam (D-040) shadow themselves (D-041), and break up into swirling billows (D-043), with ragged edges if asked (D-051); or drawn as one volume, far cheaper with many (D-052), its light scattered many times inside it (D-054).
 
 **Next:**

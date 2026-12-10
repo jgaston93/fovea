@@ -20,6 +20,7 @@
 
 #include "fovea/core/frame_events.hpp"
 #include "fovea/core/log.hpp"
+#include "fovea/core/observer.hpp"
 #include "fovea/core/particles.hpp"
 #include "fovea/core/remote_entities.hpp"
 #include "fovea/core/scene.hpp"
@@ -28,6 +29,11 @@
 #include "fovea/render/renderer.hpp"
 
 namespace fovea {
+
+// What the observer watches, as its label's line (D-071); empty when it
+// watches its own entity and there are no others. No allocation.
+void observer_label(const ObserverWatching& w, const RemoteFrame* remote,
+                    std::array<char, 128>& out);
 
 struct FrameLoopOptions {
     FrameLoopOptions() = default;
@@ -41,6 +47,9 @@ struct FrameLoopOptions {
     double missed_after_periods = 1.5;
     // Fill the debug overlay each frame (the renderer must have one enabled).
     bool overlay = false;
+    // Label what the observer watches on the overlay's output (D-071: the
+    // renderer must have an overlay enabled there; the rig's observer).
+    bool observer_label = false;
     std::string_view overlay_note;  // an extra overlay line (must outlive the loop)
     // Each frame's start goes here (for a host adapter's Start of Frame);
     // if the ring is full, the frame start is dropped. Must outlive the loop.

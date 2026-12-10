@@ -181,6 +181,84 @@ TEST(FrameLoop, OverlayDrawsOnItsOutputOnly) {
     EXPECT_EQ(with->validation_messages(), 0U);
 }
 
+// D-071: the observer's label alone (no timing window): drawn at the bottom
+// left, nothing at the top left, validation quiet.
+TEST(FrameLoop, TheObserversLabelDrawsAloneAtTheBottomLeft) {
+    constexpr std::uint32_t w = 320;
+    constexpr std::uint32_t h = 240;
+    RendererOptions ro;
+    if (std::getenv("FOVEA_REQUIRE_VALIDATION") != nullptr) {
+        ro.validation = Validation::required;
+    }
+    std::unique_ptr<Renderer> r;
+    try {
+        r = Renderer::offscreen(std::vector<OffscreenOutput>(1, {w, h}), ro);
+    } catch (const std::runtime_error&) {
+        r.reset();
+    }
+    FOVEA_NEED_VULKAN(r);
+    auto v = views(1);
+    (void)r->draw_scene_frame(v);
+    const auto plain = r->read_back_rgba(0);
+    r->enable_overlay(0);
+    OverlayContent c;
+    c.timing = false;
+    const char text[] = "Watching UH60, 1:1:42, 1.2.225.21.2.1.0, 340 m";
+    std::copy(std::begin(text), std::end(text), c.label.begin());
+    for (int i = 0; i < 3; ++i) {
+        (void)r->draw_scene_frame(v, &c);
+    }
+    const auto px = r->read_back_rgba(0);
+    const auto region_differs = [&](std::uint32_t y0, std::uint32_t y1) {
+        for (std::uint32_t y = y0; y < y1; ++y) {
+            for (std::uint32_t x = 0; x < w / 2; ++x) {
+                const std::size_t i = (static_cast<std::size_t>(y) * w + x) * 4;
+                if (px[i] != plain[i] || px[i + 1] != plain[i + 1] || px[i + 2] != plain[i + 2]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(region_differs(h - 60, h));  // the label
+    EXPECT_FALSE(region_differs(0, 60));     // no timing window
+    EXPECT_EQ(r->validation_messages(), 0U);
+}
+
+// D-071: the label's line, for a remote entity and for its own.
+TEST(FrameLoop, TheObserversLabelSaysWhatItWatches) {
+    ObserverWatching w;
+    w.remote = true;
+    w.key = (std::uint64_t{1} << 32U) | (std::uint64_t{1} << 16U) | 42U;
+    w.type = 0x0102'00E1'1502'0100ULL;
+    w.name = {'U', 'H', '6', '0'};
+    w.distance_m = 339.6;
+    RemoteFrame f;
+    f.entities.resize(3);
+    f.count = 3;
+    std::array<char, 128> out{};
+    observer_label(w, &f, out);
+    EXPECT_STREQ(out.data(),
+                 "Watching UH60, 1:1:42, 1.2.225.21.2.1.0, 340 m   "
+                 "(Tab next, Shift+Tab previous, Home own)");
+    w.name = {};
+    observer_label(w, &f, out);
+    EXPECT_STREQ(out.data(),
+                 "Watching 1:1:42, 1.2.225.21.2.1.0, 340 m   "
+                 "(Tab next, Shift+Tab previous, Home own)");
+    w.remote = false;
+    observer_label(w, &f, out);
+    EXPECT_STREQ(out.data(), "Watching own aircraft   (Tab: 3 other entities)");
+    f.count = 1;
+    observer_label(w, &f, out);
+    EXPECT_STREQ(out.data(), "Watching own aircraft   (Tab: 1 other entity)");
+    f.count = 0;
+    observer_label(w, &f, out);
+    EXPECT_STREQ(out.data(), "");  // nothing to step to: no label
+    observer_label(w, nullptr, out);
+    EXPECT_STREQ(out.data(), "");
+}
+
 TEST(FrameLoop, SteadyFramesWithTheOverlayAllocateNothing) {
     auto r = make_offscreen(1, false);  // without validation, as above
     FOVEA_NEED_VULKAN(r);

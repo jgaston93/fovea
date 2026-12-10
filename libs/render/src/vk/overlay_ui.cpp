@@ -4,7 +4,31 @@
 
 namespace fovea {
 
+namespace {
+
+// The observer's label (D-071): one line at the bottom left.
+void build_label(const char* label) {
+    const float bottom = ImGui::GetIO().DisplaySize.y;
+    ImGui::SetNextWindowPos(ImVec2(12.0F, bottom - 12.0F), ImGuiCond_Always, ImVec2(0.0F, 1.0F));
+    ImGui::SetNextWindowBgAlpha(0.55F);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                                   ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs |
+                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+    ImGui::Begin("Fovea observer", nullptr, flags);
+    ImGui::TextUnformatted(label);
+    ImGui::End();
+}
+
+}  // namespace
+
 void build_overlay_ui(const OverlayContent& c) {
+    if (c.label[0] != 0) {
+        build_label(c.label.data());
+    }
+    if (!c.timing) {
+        return;
+    }
     ImGui::SetNextWindowPos(ImVec2(12.0F, 12.0F));
     ImGui::SetNextWindowBgAlpha(0.65F);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |

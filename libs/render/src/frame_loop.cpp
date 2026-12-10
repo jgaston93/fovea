@@ -8,6 +8,34 @@
 
 namespace fovea {
 
+// What the observer watches, as a line (D-071): a remote entity's name, its
+// network identity and type (DIS's: site:application:entity and its seven
+// type fields), and how far it is; its own entity, with how to step to
+// others when there are any. No allocation.
+void observer_label(const ObserverWatching& w, const RemoteFrame* remote,
+                    std::array<char, 128>& out) {
+    if (w.remote) {
+        const std::uint64_t k = w.key;
+        const std::uint64_t t = w.type;
+        (void)std::snprintf(
+            out.data(), out.size(),
+            "Watching %s%s%u:%u:%u, %u.%u.%u.%u.%u.%u.%u, %.0f m   "
+            "(Tab next, Shift+Tab previous, Home own)",
+            w.name.data(), w.name[0] != 0 ? ", " : "", static_cast<unsigned>((k >> 32U) & 0xFFFFU),
+            static_cast<unsigned>((k >> 16U) & 0xFFFFU), static_cast<unsigned>(k & 0xFFFFU),
+            static_cast<unsigned>(t >> 56U), static_cast<unsigned>((t >> 48U) & 0xFFU),
+            static_cast<unsigned>((t >> 32U) & 0xFFFFU), static_cast<unsigned>((t >> 24U) & 0xFFU),
+            static_cast<unsigned>((t >> 16U) & 0xFFU), static_cast<unsigned>((t >> 8U) & 0xFFU),
+            static_cast<unsigned>(t & 0xFFU), w.distance_m);
+    } else if (remote != nullptr && remote->count > 0) {
+        (void)std::snprintf(out.data(), out.size(),
+                            "Watching own aircraft   (Tab: %zu other entit%s)", remote->count,
+                            remote->count == 1 ? "y" : "ies");
+    } else {
+        out[0] = 0;
+    }
+}
+
 namespace {
 
 // A host whose newest sample is older than this has stopped sending.
@@ -73,8 +101,11 @@ const FrameRecord& FrameLoop::step() {
         (void)options_.frame_starts->try_push({frames_, started});
     }
 
-    // The latest published scene, taken once for the whole frame.
+    // The latest published scene, taken once for the whole frame; the
+    // remote entities likewise (the observer's target and their drawing).
     const SceneSnapshot& scene = scene_.latest();
+    const RemoteFrame* remote =
+        options_.remote_entities != nullptr ? &options_.remote_entities->latest() : nullptr;
     // Moving things are drawn for when the frame will be seen: with
     // present-wait pacing, the next vsync (DisplayClock), not the frame's
     // own jittery start; otherwise the start. The sun and moon too.
@@ -87,7 +118,8 @@ const FrameRecord& FrameLoop::step() {
                                 ? 1.0 / options_.rate_hz
                                 : std::chrono::duration<double>(shown - last_shown_).count();
         last_shown_ = shown;
-        summary_.views_below_ground += ride_entities(*options_.rig, scene, rigged_, shown, dt_s);
+        summary_.views_below_ground +=
+            ride_entities(*options_.rig, scene, rigged_, shown, dt_s, remote);
     }
     // Entities' models (D-059), where their entities are when this frame is seen.
     if (const auto models = renderer_.entity_models(); !models.empty()) {
@@ -102,12 +134,18 @@ const FrameRecord& FrameLoop::step() {
     if (options_.particles != nullptr) {
         renderer_.set_particles(&options_.particles->latest(), shown);
     }
-    if (options_.remote_entities != nullptr) {
-        renderer_.set_remote_entities(&options_.remote_entities->latest(), shown);
+    if (remote != nullptr) {
+        renderer_.set_remote_entities(remote, shown);
     }
 
     // The overlay shows the stats up to the previous frame.
     const OverlayContent* overlay = nullptr;
+    overlay_.label[0] = 0;
+    if (options_.observer_label && options_.rig != nullptr && options_.rig->observer != nullptr) {
+        observer_label(options_.rig->observer->watching, remote, overlay_.label);
+        overlay_.timing = options_.overlay;
+        overlay = &overlay_;
+    }
     if (options_.overlay) {
         // Always the whole ring, so ImGui's draw list keeps one size (a graph
         // growing a point a frame grew its buffers until the ring filled);

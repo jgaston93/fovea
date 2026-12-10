@@ -180,9 +180,12 @@ std::size_t entity_poses(const SceneSnapshot& snapshot, LocalTime at,
 // it). Entities are drawn for `at`, the time the frame will be seen
 // (pose_at). No allocation: for the render thread.
 // `observer_dt_s`: the time since the last frame, the observer's step (D-057).
+// `remote`: the other simulations' entities (D-066), which the observer may
+// watch in place of its own (D-071: its target, stepped through by the
+// operator, dead reckoned to `at`); null: none.
 std::size_t ride_entities(const ViewRig& rig, const SceneSnapshot& snapshot,
-                          std::span<SceneView> out, LocalTime at,
-                          double observer_dt_s = 1.0 / 60.0);
+                          std::span<SceneView> out, LocalTime at, double observer_dt_s = 1.0 / 60.0,
+                          const RemoteFrame* remote = nullptr);
 
 // How far past its newest sample an entity is extrapolated, at most: past
 // this (a host that stopped sending), it holds there.
@@ -279,8 +282,11 @@ struct OverlayContent {
     std::array<float, kMaxTimedOutputs> gpu_ms{};        // the latest GPU times per output
     std::array<float, kMaxTimedOutputs> particles_ms{};  // their particle passes' (D-042)
     std::string_view note;                               // an optional extra line
-    float host_age_ms = -1.0F;  // the host's newest sample, at frame start; negative: no host
-    TerrainStats terrain;       // the last frame's; all zero without terrain
+    float host_age_ms = -1.0F;      // the host's newest sample, at frame start; negative: no host
+    TerrainStats terrain;           // the last frame's; all zero without terrain
+    bool timing = true;             // the timing window (the debug overlay's); off: the label alone
+    std::array<char, 128> label{};  // a line at the bottom left (D-071: what the observer
+                                    // watches); empty: none
 };
 
 // One Renderer at a time (Vulkan entry points are process-wide in volk);

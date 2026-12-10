@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "fovea/core/attitude.hpp"
+#include "fovea/core/dead_reckoning.hpp"
 #include "fovea/core/geodesy.hpp"
 #include "fovea/core/projection.hpp"
 #include "fovea/render/renderer.hpp"
@@ -174,27 +175,91 @@ Pose pose_at(const EntityState& e, LocalTime at, bool allowed) {
     return p;
 }
 
+namespace {
+
+// The remote entity keyed `key` in `frame`, or null.
+const RemoteEntity* find_remote(const RemoteFrame* frame, std::uint64_t key) {
+    if (frame == nullptr) {
+        return nullptr;
+    }
+    const std::size_t n = std::min(frame->count, frame->entities.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        if (frame->entities[i].key == key) {
+            return &frame->entities[i];
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
 std::size_t ride_entities(const ViewRig& rig, const SceneSnapshot& snapshot,
-                          std::span<SceneView> out, LocalTime at, double observer_dt_s) {
+                          std::span<SceneView> out, LocalTime at, double observer_dt_s,
+                          const RemoteFrame* remote) {
     const Ground g = ground(rig.scene, rig.geoid_height_m);
     const std::size_t n = std::min(rig.views.size(), out.size());
     std::size_t below = 0;
     // The observer's camera, a frame on (D-057): once, for every observer view.
     const ObserverState* observer =
         rig.observer != nullptr ? &rig.observer->advance(observer_dt_s) : nullptr;
+    // What it watches (D-071): its own entity, or a remote one the operator
+    // stepped to, from where its own entity is; one gone from the network
+    // gives way to its own.
+    const RemoteEntity* target = nullptr;
+    if (rig.observer != nullptr) {
+        ObserverControls& c = *rig.observer;
+        const EntityState* own = nullptr;
+        for (std::size_t i = 0; i < n && own == nullptr; ++i) {
+            if (rig.views[i].pose.kind == PoseSource::Kind::observer) {
+                own = find_entity(snapshot, rig.views[i].pose.entity);
+            }
+        }
+        const DVec3 from = own != nullptr && own->active
+                               ? pose_at(*own, at, snapshot.smoothing_allowed).ecef
+                               : DVec3(0.0);
+        const int steps = c.take_target_steps();
+        if (remote != nullptr && steps != 0 && own != nullptr && own->active) {
+            for (int s = 0; s < std::abs(steps); ++s) {
+                c.target = observer_next_target(*remote, from, c.target, steps > 0 ? 1 : -1);
+            }
+        }
+        if (c.target) {
+            target = find_remote(remote, *c.target);
+            if (target == nullptr) {
+                c.target.reset();  // gone: back to its own
+            }
+        }
+        c.watching = ObserverWatching{};
+        if (target != nullptr) {
+            c.watching = {true, target->key, target->type, target->name,
+                          own != nullptr && own->active ? glm::length(target->ecef - from) : 0.0};
+        }
+    }
     for (std::size_t i = 0; i < n; ++i) {
         const ViewDesc& view = rig.views[i];
         Eye eye;
         if (view.pose.kind == PoseSource::Kind::world) {
             eye = {view.pose.world_ecef, view.pose.world_orientation};
         } else if (view.pose.kind == PoseSource::Kind::observer) {
-            const EntityState* e = find_entity(snapshot, view.pose.entity);
-            if (observer == nullptr || e == nullptr || !e->active) {
+            if (observer == nullptr) {
                 continue;  // keeps its last view
             }
-            const Pose p = pose_at(*e, at, snapshot.smoothing_allowed);
-            const ObserverEye cam = observer_eye(*observer, p.ecef, p.orientation);
-            eye = {cam.ecef, cam.to_ecef * eye_to_body(view.pose)};
+            if (target != nullptr) {
+                // A remote entity, where its dead reckoning has it when the
+                // frame is seen (D-067), as it's drawn (D-068).
+                const DeadReckoned d = dead_reckon(
+                    *target, std::chrono::duration<double>(at - target->sample_t).count());
+                const ObserverEye cam = observer_eye(*observer, d.ecef, d.to_ecef);
+                eye = {cam.ecef, cam.to_ecef * eye_to_body(view.pose)};
+            } else {
+                const EntityState* e = find_entity(snapshot, view.pose.entity);
+                if (e == nullptr || !e->active) {
+                    continue;  // keeps its last view
+                }
+                const Pose p = pose_at(*e, at, snapshot.smoothing_allowed);
+                const ObserverEye cam = observer_eye(*observer, p.ecef, p.orientation);
+                eye = {cam.ecef, cam.to_ecef * eye_to_body(view.pose)};
+            }
         } else if (const EntityState* e = find_entity(snapshot, view.pose.entity);
                    e != nullptr && e->active) {
             const Pose p = pose_at(*e, at, snapshot.smoothing_allowed);

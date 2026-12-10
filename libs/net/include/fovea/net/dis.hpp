@@ -85,7 +85,17 @@ struct EntityState {
     std::uint8_t dead_reckoning = 0;          // UID 44
     std::array<float, 3> acceleration{};      // m/s²
     std::array<float, 3> angular_velocity{};  // rad/s, body axes
+    // Entity Marking record (6.2.29, Table 55, p. 266): its character set
+    // (UID 45: 1 ASCII, 2 U.S. Army Marking, 3 Digit Chevron, 4 UTF-8) and
+    // its 11 octets, as sent.
+    std::uint8_t marking_set = 0;
+    std::array<std::uint8_t, 11> marking{};
 };
+
+// A marking's printable ASCII (D-071): its octets up to the first NUL, each
+// outside space to tilde shown as '?', NUL-terminated; for a person to read,
+// whatever its character set.
+std::array<char, 12> marking_text(const std::array<std::uint8_t, 11>& marking);
 
 // Appearance bits (UID 31-43, by kind and domain; the same across them):
 // State (bit 23): 1 Deactivated (5.3.2.4 d, p. 54); Is Frozen (bit 21).

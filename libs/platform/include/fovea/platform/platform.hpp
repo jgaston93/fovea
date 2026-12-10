@@ -88,6 +88,7 @@ struct ViewInput {
     bool minus = false;   // -, either keyboard's
     int digit = -1;       // the last digit key pressed, 0 to 9; -1: none
     bool home = false;    // Home or R pressed
+    int target = 0;       // Tab pressed: +1 each; Shift+Tab: -1 each (D-071)
     double drag_x = 0.0;  // pixels the mouse moved with its left button held
     double drag_y = 0.0;
     double wheel = 0.0;  // the wheel's notches, positive away from the user

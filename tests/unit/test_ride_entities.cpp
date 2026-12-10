@@ -456,6 +456,105 @@ TEST(RideEntities, AnObserverViewLooksFromTheObserversEye) {
     EXPECT_EQ(counter.count(), 0U);
 }
 
+// D-071: the observer watching a remote entity the operator stepped to,
+// nearest first, from where its own entity is: the same view as watching
+// an entity of the scene there, dead reckoned to the frame's time; one gone
+// from the network gives way to its own; a reset goes back to its own;
+// nothing allocates.
+TEST(RideEntities, AnObserverWatchesARemoteEntityItStepsTo) {
+    const auto s = test_scene();
+    auto snapshot = std::make_unique<SceneSnapshot>();
+    const EntityState own = entity_at(s, 0.0, 0.0, 40.0, {0.0, 0.0, 0.0});
+    ASSERT_TRUE(snapshot->entities.push_back(own));
+    ObserverConfig oc;
+    oc.mode = ObserverMode::tether;
+    oc.distance_m = 80.0;
+    ObserverControls controls(oc);
+    ViewDesc observer = test_view();
+    observer.pose.kind = PoseSource::Kind::observer;
+    const std::vector<ViewDesc> views{observer};
+    const ViewRig rig{views, s, 0.0, &controls};
+    std::vector<SceneView> out{reference_scene_view(observer, s)};
+    // Two remote entities, 300 m and 120 m from it; the far one moving
+    // north at 20 m/s in world axes.
+    const EntityState far = entity_at(s, 300.0, 0.0, 60.0, {90.0, 0.0, 0.0});
+    const EntityState near = entity_at(s, 0.0, 120.0, 50.0, {180.0, 0.0, 0.0});
+    RemoteFrame frame;
+    frame.entities.resize(2);
+    const LocalTime t0 = LocalTime{} + std::chrono::seconds(100);
+    const auto remote = [&](const EntityState& e, std::uint64_t key) {
+        RemoteEntity r;
+        r.key = key;
+        r.type = 0x0102'00E1'1502'0100ULL;
+        r.ecef = e.cur.ecef;
+        r.to_ecef = e.cur.orientation;
+        r.sample_t = t0;
+        r.name = {'U', 'H', '6', '0'};
+        return r;
+    };
+    frame.entities[0] = remote(far, 7);
+    frame.entities[1] = remote(near, 9);
+    frame.count = 2;
+    const DMat3 ned = ned_to_ecef(s.origin.lat_deg, s.origin.lon_deg);
+    frame.entities[0].motion = Motion{Motion::Axes::world, false, false};
+    frame.entities[0].velocity = Vec3(ned * DVec3(20.0, 0.0, 0.0));
+    const auto watching = [&](const DVec3& ecef, const DQuat& to_ecef) {
+        const ObserverEye cam = observer_eye(controls.state(), ecef, to_ecef);
+        ViewDesc fixed = test_view();
+        fixed.pose.kind = PoseSource::Kind::world;
+        fixed.pose.world_ecef = cam.ecef;
+        fixed.pose.world_orientation = cam.to_ecef;
+        return ride(s, fixed, *snapshot);
+    };
+    // Tab: the nearer first, as it is now (its state's time).
+    controls.request_target(1);
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    ASSERT_TRUE(controls.target.has_value());
+    EXPECT_EQ(*controls.target, 9U);
+    expect_same(out[0], watching(near.cur.ecef, near.cur.orientation), 1e-4F);
+    EXPECT_TRUE(controls.watching.remote);
+    EXPECT_EQ(controls.watching.key, 9U);
+    EXPECT_STREQ(controls.watching.name.data(), "UH60");
+    EXPECT_NEAR(controls.watching.distance_m, glm::length(near.cur.ecef - own.cur.ecef), 1e-6);
+    // Tab again: the farther, 2 s after its state, carried 40 m north.
+    controls.request_target(1);
+    const LocalTime t2 = t0 + std::chrono::seconds(2);
+    (void)ride_entities(rig, *snapshot, out, t2, 0.0, &frame);
+    EXPECT_EQ(*controls.target, 7U);
+    expect_same(out[0], watching(far.cur.ecef + ned * DVec3(40.0, 0.0, 0.0), far.cur.orientation),
+                1e-4F);
+    // Tab past the farthest: its own again.
+    controls.request_target(1);
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    EXPECT_FALSE(controls.target.has_value());
+    EXPECT_FALSE(controls.watching.remote);
+    expect_same(out[0], watching(own.cur.ecef, own.cur.orientation), 1e-4F);
+    // Shift+Tab from its own: the farthest.
+    controls.request_target(-1);
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    EXPECT_EQ(*controls.target, 7U);
+    // It leaves the network: its own.
+    frame.entities[0] = frame.entities[1];
+    frame.count = 1;
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    EXPECT_FALSE(controls.target.has_value());
+    expect_same(out[0], watching(own.cur.ecef, own.cur.orientation), 1e-4F);
+    // A reset (Home) goes back to its own.
+    controls.request_target(1);
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    EXPECT_TRUE(controls.target.has_value());
+    controls.request_reset();
+    (void)ride_entities(rig, *snapshot, out, t0, 0.0, &frame);
+    EXPECT_FALSE(controls.target.has_value());
+    // No allocation, stepping and watching.
+    const test::AllocationCounter counter;
+    for (int i = 0; i < 100; ++i) {
+        controls.request_target(i % 3 == 0 ? -1 : 1);
+        (void)ride_entities(rig, *snapshot, out, t0, 1.0 / 60.0, &frame);
+    }
+    EXPECT_EQ(counter.count(), 0U);
+}
+
 // D-059: the poses of the modelled entities that are active, as the views
 // take them (pose_at), as many as fit.
 TEST(RideEntities, EntityPosesAreTheModelledActiveOnes) {
