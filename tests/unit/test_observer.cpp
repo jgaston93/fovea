@@ -1,6 +1,7 @@
 // D-057: the observer's camera.
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -160,22 +161,25 @@ TEST(Observer, StepsThroughRemoteEntitiesNearestFirst) {
     std::vector<std::uint64_t> order;
     for (int i = 0; i < 5; ++i) {
         t = observer_next_target(f, from, t, 1);
-        order.push_back(t.value_or(0));
+        order.push_back(t.value_or(std::uint64_t{0}));
     }
     EXPECT_EQ(order, (std::vector<std::uint64_t>{10, 30, 40, 20, 0}));
     order.clear();
     for (int i = 0; i < 5; ++i) {
         t = observer_next_target(f, from, t, -1);
-        order.push_back(t.value_or(0));
+        order.push_back(t.value_or(std::uint64_t{0}));
     }
     EXPECT_EQ(order, (std::vector<std::uint64_t>{20, 40, 30, 10, 0}));
     // One not in the frame counts as none; step 0 keeps one that is.
-    EXPECT_EQ(observer_next_target(f, from, 99, 1), std::optional<std::uint64_t>(10));
-    EXPECT_EQ(observer_next_target(f, from, 30, 0), std::optional<std::uint64_t>(30));
-    EXPECT_FALSE(observer_next_target(f, from, 99, 0).has_value());
+    EXPECT_EQ(observer_next_target(f, from, std::uint64_t{99}, 1),
+              std::optional<std::uint64_t>(std::uint64_t{10}));
+    EXPECT_EQ(observer_next_target(f, from, std::uint64_t{30}, 0),
+              std::optional<std::uint64_t>(std::uint64_t{30}));
+    EXPECT_FALSE(observer_next_target(f, from, std::uint64_t{99}, 0).has_value());
     // A position that isn't finite is skipped; an empty frame gives none.
     f.entities[1].ecef = DVec3(std::nan(""), 0.0, 0.0);
-    EXPECT_EQ(observer_next_target(f, from, std::nullopt, 1), std::optional<std::uint64_t>(30));
+    EXPECT_EQ(observer_next_target(f, from, std::nullopt, 1),
+              std::optional<std::uint64_t>(std::uint64_t{30}));
     RemoteFrame empty;
     EXPECT_FALSE(observer_next_target(empty, from, std::nullopt, 1).has_value());
 }
@@ -189,7 +193,7 @@ TEST(Observer, TargetStepsAddUpAndAResetClearsThem) {
     c.request_target(-1);
     EXPECT_EQ(c.take_target_steps(), 1);
     EXPECT_EQ(c.take_target_steps(), 0);
-    c.target = 42;
+    c.target = std::uint64_t{42};
     c.request_target(1);
     c.request_reset();
     (void)c.advance(0.01);
