@@ -105,7 +105,18 @@ std::optional<EntityState> read_entity_state(const Header& h, std::span<const st
     e.dead_reckoning = in[88];
     e.acceleration = read_floats(in, 104);
     e.angular_velocity = read_floats(in, 116);
+    e.marking_set = in[128];
+    std::memcpy(e.marking.data(), in.data() + 129, e.marking.size());
     return e;
+}
+
+std::array<char, 12> marking_text(const std::array<std::uint8_t, 11>& marking) {
+    std::array<char, 12> text{};
+    for (std::size_t i = 0; i < marking.size() && marking[i] != 0; ++i) {
+        const std::uint8_t c = marking[i];
+        text[i] = c >= 0x20 && c <= 0x7E ? static_cast<char>(c) : '?';
+    }
+    return text;
 }
 
 std::string type_text(std::uint64_t type) {

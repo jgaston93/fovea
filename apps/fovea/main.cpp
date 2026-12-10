@@ -583,7 +583,9 @@ std::unique_ptr<fovea::ObserverControls> observer_controls(const fovea::DisplayC
 
 // The keyboard and mouse steering it: the arrows round and up, page up and
 // down or + and - in and out, a drag round and up, the wheel in and out;
-// 1, 2, 3 the modes (orbit, tether, top down); Home or R back to the start.
+// 1, 2, 3 the modes (orbit, tether, top down); Home or R back to the start
+// (and to its own entity); Tab and Shift+Tab the next and previous of the
+// other simulations' entities to watch, nearest first (D-071).
 void steer(fovea::ObserverControls& o, const fovea::ViewInput& in) {
     constexpr double kTurnDps = 60.0;    // the arrows
     constexpr double kZoomPerS = 1.0;    // e^1 a second
@@ -602,6 +604,9 @@ void steer(fovea::ObserverControls& o, const fovea::ViewInput& in) {
     }
     if (in.home) {
         o.request_reset();
+    }
+    if (in.target != 0) {
+        o.request_target(in.target);
     }
 }
 
@@ -789,6 +794,27 @@ int run_loop(const Options& options, const fovea::DisplayConfig& config, fovea::
             std::make_unique<fovea::PollThread>([a = dis_adapter.get()] { return a->poll(); });
         dis_thread->start();
         loop_options.remote_entities = remote_state.get();
+        // D-071: the observer's label (what it watches), on its channel's
+        // overlay: the debug overlay's own output if it's there, else one
+        // of its own (an overlay is one output).
+        // Headless, nobody steers it: no label in the dumped images.
+        if (rig.observer != nullptr && !options.headless) {
+            std::uint32_t at = 0;
+            while (at < config.channels.size() && !config.channels[at].observer) {
+                ++at;
+            }
+            if (options.overlay && at != 0) {
+                std::printf(
+                    "DIS: the observer's label not shown: --overlay is on channel 0, "
+                    "the observer on channel %u\n",
+                    at);
+            } else {
+                if (!options.overlay) {
+                    r->enable_overlay(at);
+                }
+                loop_options.observer_label = true;
+            }
+        }
     }
     loop = std::make_unique<fovea::FrameLoop>(*r, *scene_state, views, loop_options, stats.get());
     loop->start();

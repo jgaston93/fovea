@@ -1,7 +1,10 @@
 // D-057: the observer's camera.
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <optional>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -136,6 +139,66 @@ TEST(Observer, ControlsAdvanceOnce) {
     EXPECT_EQ(c.advance(0.05).mode, ObserverMode::orbit);
     EXPECT_NEAR(c.state().azimuth_deg, 90.0, 1e-9);
     EXPECT_NEAR(c.advance(0.05).azimuth_deg, 90.0, 1e-9);
+}
+
+// D-071: stepping through the remote entities by distance from a point
+// (then key), none before the nearest and after the farthest.
+TEST(Observer, StepsThroughRemoteEntitiesNearestFirst) {
+    RemoteFrame f;
+    f.entities.resize(5);
+    const auto at = [&](std::size_t i, std::uint64_t key, double x) {
+        f.entities[i].key = key;
+        f.entities[i].ecef = DVec3(x, 0.0, 0.0);
+    };
+    at(0, 30, 100.0);
+    at(1, 10, 50.0);
+    at(2, 20, 200.0);
+    at(3, 40, 100.0);  // as far as key 30: after it, by key
+    f.count = 4;       // the fifth isn't in the frame
+    f.entities[4].key = 99;
+    const DVec3 from(0.0);
+    std::optional<std::uint64_t> t;
+    std::vector<std::uint64_t> order;
+    for (int i = 0; i < 5; ++i) {
+        t = observer_next_target(f, from, t, 1);
+        order.push_back(t.value_or(std::uint64_t{0}));
+    }
+    EXPECT_EQ(order, (std::vector<std::uint64_t>{10, 30, 40, 20, 0}));
+    order.clear();
+    for (int i = 0; i < 5; ++i) {
+        t = observer_next_target(f, from, t, -1);
+        order.push_back(t.value_or(std::uint64_t{0}));
+    }
+    EXPECT_EQ(order, (std::vector<std::uint64_t>{20, 40, 30, 10, 0}));
+    // One not in the frame counts as none; step 0 keeps one that is.
+    EXPECT_EQ(observer_next_target(f, from, std::uint64_t{99}, 1),
+              std::optional<std::uint64_t>(std::uint64_t{10}));
+    EXPECT_EQ(observer_next_target(f, from, std::uint64_t{30}, 0),
+              std::optional<std::uint64_t>(std::uint64_t{30}));
+    EXPECT_FALSE(observer_next_target(f, from, std::uint64_t{99}, 0).has_value());
+    // A position that isn't finite is skipped; an empty frame gives none.
+    f.entities[1].ecef = DVec3(std::nan(""), 0.0, 0.0);
+    EXPECT_EQ(observer_next_target(f, from, std::nullopt, 1),
+              std::optional<std::uint64_t>(std::uint64_t{30}));
+    RemoteFrame empty;
+    EXPECT_FALSE(observer_next_target(empty, from, std::nullopt, 1).has_value());
+}
+
+// D-071: target steps add up across the threads until taken; a reset
+// clears them and the target.
+TEST(Observer, TargetStepsAddUpAndAResetClearsThem) {
+    ObserverControls c(ObserverConfig{});
+    c.request_target(1);
+    c.request_target(1);
+    c.request_target(-1);
+    EXPECT_EQ(c.take_target_steps(), 1);
+    EXPECT_EQ(c.take_target_steps(), 0);
+    c.target = std::uint64_t{42};
+    c.request_target(1);
+    c.request_reset();
+    (void)c.advance(0.01);
+    EXPECT_FALSE(c.target.has_value());
+    EXPECT_EQ(c.take_target_steps(), 0);
 }
 
 }  // namespace

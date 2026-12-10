@@ -7,6 +7,7 @@
 // told to be, with what's needed to carry it on (dead reckoning, D-067).
 // Nothing allocates after the constructor.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -49,6 +50,8 @@ struct RemoteEntity {
     bool frozen = false;           // held where it is, not carried on
     std::uint32_t appearance = 0;  // as sent (its bits by its kind and domain)
     LocalTime sample_t;            // when this state was taken (received)
+    // A label for people (DIS: its marking, printable ASCII), NUL-terminated.
+    std::array<char, 12> name{};
 };
 
 // The most remote entities kept and drawn (D-066's capacity's limit, D-068's

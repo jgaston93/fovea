@@ -2542,6 +2542,9 @@ void Renderer::enable_overlay(std::uint32_t output) {
     init.MinImageCount = 2;
     init.ImageCount = image_count;
     init.UseDynamicRendering = true;
+    // Vertex and index buffers made big enough at once for both windows, so
+    // a longer line never grows them on the render thread (D-071).
+    init.MinAllocationSize = VkDeviceSize{1} << 20;
     init.PipelineInfoMain.PipelineRenderingCreateInfo.sType =
         VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     init.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
@@ -2566,6 +2569,12 @@ void Renderer::enable_overlay(std::uint32_t output) {
     ImGui::Begin("warm-up");
     ImGui::TextUnformatted(ascii.data());
     ImGui::End();
+    // The observer's label's window made now, at its longest (D-071): made
+    // first when an entity arrives, it would allocate then.
+    std::array<char, 128> longest{};
+    longest.fill('W');
+    longest.back() = 0;
+    build_observer_label(longest.data());
     ImGui::Render();
     for (ImTextureData* tex : ImGui::GetPlatformIO().Textures) {
         if (tex->Status != ImTextureStatus_OK) {

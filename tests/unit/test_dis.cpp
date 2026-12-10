@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -637,6 +638,32 @@ TEST(DisAdapter, TypesPastTheListAreCounted) {
     EXPECT_EQ(adapter.stats().types_unlisted.load(), 3U);
     EXPECT_EQ(adapter.stats().reports_failed.load(), DisAdapter::kMaxTypesSeen);
     EXPECT_EQ(adapter.stats().entity_states.load(), DisAdapter::kMaxTypesSeen + 3);
+}
+
+// D-071: the Entity Marking record (6.2.29, Table 55): its character set
+// and 11 octets at 128-139, read; shown as printable ASCII.
+TEST(Dis, EntityMarkingIsReadAndShown) {
+    Es s;
+    Bytes b = entity_state(s);
+    b[128] = 1;  // ASCII (SISO-REF-010 UID 45)
+    const char text[] = "UH60 DUSTY";
+    std::memcpy(b.data() + 129, text, 10);
+    b[139] = 0;
+    const auto h = dis::read_header(b);
+    ASSERT_TRUE(h.has_value());
+    const auto e = dis::read_entity_state(*h, b);
+    ASSERT_TRUE(e.has_value());
+    EXPECT_EQ(e->marking_set, 1);
+    EXPECT_STREQ(dis::marking_text(e->marking).data(), "UH60 DUSTY");
+    std::array<std::uint8_t, 11> odd{'A', 0x07, 0xC3, 'Z', 0, 'Q'};
+    EXPECT_STREQ(dis::marking_text(odd).data(), "A??Z");  // to the NUL; others '?'
+    std::array<std::uint8_t, 11> full{};
+    full.fill('X');
+    EXPECT_STREQ(dis::marking_text(full).data(), "XXXXXXXXXXX");  // 11, terminated
+    // Kept with the entity.
+    Fixture f;
+    f.adapter.apply(b, f.t0);
+    EXPECT_STREQ(f.frame(f.t0).entities[0].name.data(), "UH60 DUSTY");
 }
 
 }  // namespace

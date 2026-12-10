@@ -166,6 +166,7 @@ void DisAdapter::apply_pdu(const dis::Header& h, std::span<const std::uint8_t> p
         e.acceleration = Vec3(s->acceleration[0], s->acceleration[1], s->acceleration[2]);
         e.angular_velocity =
             Vec3(s->angular_velocity[0], s->angular_velocity[1], s->angular_velocity[2]);
+        e.name = dis::marking_text(s->marking);  // D-071: the observer's label
         stats_.entity_states.fetch_add(1, std::memory_order_relaxed);
     } else {
         stats_.updates.fetch_add(1, std::memory_order_relaxed);
